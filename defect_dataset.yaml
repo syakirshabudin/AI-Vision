@@ -1,0 +1,7 @@
+
+path: defect_dataset
+train: train
+val: val
+names:
+  0: False call
+  1: True call

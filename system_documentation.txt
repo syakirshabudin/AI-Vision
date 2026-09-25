@@ -1,0 +1,50 @@
+🏗️ 1. Core Architecture (How it Works)
+========================================
+The application is divided into three main modules, all coordinated by the Dashboard:
+
+1. Defect Detection (V3_try.py): This is the "Live" part of the app. It uses the models (weights) you have trained to look at images and decide if they are "True" or "False" calls.
+2. Training UI (training.py): This is where you create new models. It handles the "Life Cycle" of a model: Import -> Balance -> Split -> Train.
+3. Fine-Tuning UI (finetuning.py): This is used to "Update" an existing model if it starts making mistakes, by giving it new examples to learn from.
+
+📂 2. Data Storage & Backup Guide
+=================================
+If you want to move the app to a new PC or keep your data safe, these are the folders you need to know about:
+
+A. Local Application Folder (Where the EXE is)
+----------------------------------------------
+*This is the most critical folder for the app to actually run.*
+
+- [weights/] (FOLDER): Stores the trained AI models (.pt files). 
+  *** CRITICAL BACKUP *** If you lose this, your app cannot detect defects.
+- [config.ini] (FILE): Stores all your settings (paths, sensitivity, network locations).
+  *** HIGH PRIORITY BACKUP ***
+- [AI Vision.exe]: The main program you run.
+- [yolov8n-cls.pt]: The "base" model used to start new training.
+- [app_error.log]: Records crashes or errors for debugging.
+
+B. Network Dataset Folder
+-------------------------
+Location: \\mypenm0vdspc01\vdspc_image\Test foldermachine\dataset training
+
+Inside this folder, you will see subfolders named after your models (e.g., LM-810...). Inside those:
+- [True call / False call]: The raw images imported for training.
+- [train / val / test]: The processed images formatted for the AI to learn.
+- [runs/]: Contains the Training Results. This is where the AI saves the 'best.pt' weights.
+
+🔄 3. The Training Workflow (Step-by-Step)
+==========================================
+1. Import: The app goes to your Network Import Source (e.g., Project Learning) and copies images into your model folder on the network.
+2. Balance: The app automatically balances the count of True/False images so the AI doesn't become biased.
+3. Split: The app divides the images into three groups: Train (to learn), Val (to test itself), and Test (the final exam).
+4. Train: The YOLOv8 engine runs and saves its progress.
+5. Completion: Once finished, it creates a 'best.pt' file. Move this to your local [weights/] folder to activate it.
+
+🛡️ Summary Backup Strategy
+==========================
+- DAILY: No action needed if you aren't training.
+- AFTER TRAINING: Copy the 'best.pt' from the network 'runs' folder to your local [weights/] folder and back it up.
+- SYSTEM MIGRATION: Copy the entire Local Application Folder to the new PC.
+
+==================================================
+Generated on: 2026-05-11
+==================================================

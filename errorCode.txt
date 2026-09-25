@@ -1,0 +1,28 @@
+#errorCode default new
+0; pass;
+0001; Missing; Missing
+0002; Left off; Misonserted/Misaligned
+0004; Right off; Misonserted/Misaligned
+0008; Hor off; Misonserted/Misaligned
+0010; XS Paste;
+0020; Text; Wrong Part
+0030; Wrong Part; Wrong Part
+0040; Extra Part;
+0080; Bridging; Short/Bridging
+0100; Tweeze; Bent Lead
+0200; BadJoint; 
+0400; Skew; Skewed
+0800; Bad Fid;
+1000; Wrong Polarity; Wrong polarity / reversed / orientation
+2000; RowOffset; Misonserted/Misaligned
+4000; Billboard; Billboarding
+8000; Damaged;
+10000; OCV Fail; Wrong Part
+20000; Flipped; Upside down
+40000; WrongCol;
+80000; Barcode; Label Problem
+100000; Tilt;
+200000; Paste;
+400000; OCI Failed;
+800000; Lifted lead
+4000000; Missing lead;
