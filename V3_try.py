@@ -4,6 +4,37 @@ import time
 import threading
 from datetime import datetime
 
+# IMPORTANT: PyTorch and OpenMP must be initialized before PyQt5 to prevent WinError 1114 DLL conflicts
+os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
+
+if sys.platform.startswith("win"):
+    if getattr(sys, "frozen", False):
+        base_dir = os.path.dirname(sys.executable)
+        internal_dir = os.path.join(base_dir, "_internal")
+        dll_dirs = [
+            internal_dir,
+            os.path.join(internal_dir, "torch", "lib"),
+            os.path.join(internal_dir, "PyQt5", "Qt5", "bin"),
+            os.path.join(internal_dir, "cv2"),
+        ]
+    else:
+        site_packages = os.path.join(os.path.dirname(sys.executable), "..", "lib", "site-packages")
+        dll_dirs = [
+            os.path.abspath(os.path.join(site_packages, "torch", "lib")),
+            os.path.abspath(os.path.join(site_packages, "cv2")),
+        ]
+    for d in dll_dirs:
+        if os.path.exists(d):
+            if hasattr(os, "add_dll_directory"):
+                try:
+                    os.add_dll_directory(d)
+                except Exception:
+                    pass
+            os.environ["PATH"] = d + os.pathsep + os.environ["PATH"]
+
+# pyrefly: ignore [missing-import]
+import torch
+
 # pyrefly: ignore [missing-import]
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
@@ -22,13 +53,10 @@ from PyQt5.QtGui import (
     QFont, QIcon, QBrush, QColor, QPixmap, QPainter, QPen, QPainterPath,
 )
 
-from PIL import Image
 import logging
 import glob
 import re
 import configparser
-import tarfile
-import socket
 import json
 import shutil
 
@@ -322,6 +350,14 @@ class DefectDetectionUI(QMainWindow):
         self.detected_defects = []
         self.processed_models = set()
 
+        self.current_cached_model = None
+        self.SYNC_ENABLED = False
+        self.CACHE_DIR = ""
+        self.SYNC_CACHE_WEIGHTS = True
+        self.SYNC_DELETE_MODEL = True
+        self.SYNC_PUSH_SERVER = True
+        self.SYNC_CLEANUP_MODE = "Delete When Switching to Next Model (Recommended)"
+
         self.start_time = time.time()
 
         self.base_font_size = 10
@@ -330,16 +366,17 @@ class DefectDetectionUI(QMainWindow):
         self.load_config()
 
         self.settings = {
-            "enable_ai_validation": True,
-            "enable_result_txt": True,
-            "enable_json_process_txt": True,
             "enable_json_read": True,
-            "enable_tar_creation": True,
             "enable_summary_ini": True,
-            "stability_wait": self.STABILITY_WAIT,
-            "stability_checks": self.STABILITY_CHECKS,
             "confidence_threshold": self.CONFIDENCE_THRESHOLD,
             "model_missing_behavior": self.MODEL_MISSING_BEHAVIOR,
+            "dry_run": getattr(self, "DRY_RUN", False),
+            "enable_vitrox_paste": getattr(self, "ENABLE_VITROX_PASTE", True),
+            "vitrox_window_title": getattr(self, "VITROX_WINDOW_TITLE", "ViTrox Verification Tool Solution"),
+            "vitrox_barcode_mode": getattr(self, "VITROX_BARCODE_MODE", "Auto"),
+            "vitrox_press_enter": getattr(self, "VITROX_PRESS_ENTER", True),
+            "vitrox_click_ok": getattr(self, "VITROX_CLICK_OK", False),
+            "vitrox_bring_to_front": getattr(self, "VITROX_BRING_TO_FRONT", True),
         }
 
         self.stat_labels = {}
@@ -453,11 +490,22 @@ class DefectDetectionUI(QMainWindow):
         self.reset_session_btn.clicked.connect(self.reset_session_stats)
         self.reset_session_btn.setObjectName("resetButton")
 
+        self.dry_run_cb = QCheckBox("Dry-Run Mode")
+        self.dry_run_cb.setObjectName("dryRunCheckBox")
+        self.dry_run_cb.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        self.dry_run_cb.setChecked(getattr(self, "DRY_RUN", False))
+        self.dry_run_cb.setCursor(Qt.PointingHandCursor)
+        self.dry_run_cb.setToolTip(
+            "When enabled, copies the machine folder to working_dir and performs all analysis & cleanups there without touching the original machine folder."
+        )
+        self.dry_run_cb.toggled.connect(self.on_dry_run_toggled)
+
         # Button icons removed as per user request
         # Add buttons with equal stretch factors
         control_layout.addWidget(self.start_btn, 1)
         control_layout.addWidget(self.stop_btn, 1)
         control_layout.addWidget(self.reset_session_btn, 1)
+        control_layout.addWidget(self.dry_run_cb, 0)
 
         layout.addWidget(control_frame)
 
@@ -1101,6 +1149,7 @@ class DefectDetectionUI(QMainWindow):
             QLabel#cardValueLabel { color: #0f172a; }
             QLabel#accentValueLabel { color: #1e3a8a; }
             QFrame#innerSep { background-color: #cbd5e1; }
+            QCheckBox#dryRunCheckBox { color: #1e3a8a; font-weight: bold; }
             
             /* Log and History widgets */
             QTextEdit#logTextEdit, QListWidget#historyList {
@@ -1207,50 +1256,39 @@ class DefectDetectionUI(QMainWindow):
             self.config.read(config_path)
 
             paths = self.config["Paths"]
-            self.OUTPUT_DIR_MODE = paths.get("output_dir_mode", "Direct Path")
+            self.OUTPUT_DIR_MODE = paths.get("output_dir_mode", "").strip() or "Direct Path"
             if "Machine" in self.OUTPUT_DIR_MODE:
-                self.OUTPUT_DIR = paths.get("output_dir_machine_base", "")
-                self.MACHINE_PREFIX = paths.get("output_dir_machine_prefix", "")
+                machine_base = paths.get("output_dir_machine_base", "").strip()
+                self.OUTPUT_DIR = machine_base if machine_base else paths.get("OUTPUT_DIR", paths.get("output_dir", "")).strip()
+                self.MACHINE_PREFIX = paths.get("output_dir_machine_prefix", "").strip()
             else:
-                self.OUTPUT_DIR = paths.get("OUTPUT_DIR", paths.get("output_dir", ""))
+                self.OUTPUT_DIR = paths.get("OUTPUT_DIR", paths.get("output_dir", "")).strip()
                 self.MACHINE_PREFIX = ""
-            self.WEIGHTS_DIR = paths.get("WEIGHTS_DIR", paths.get("weights_dir", ""))
+            self.WEIGHTS_DIR = paths.get("WEIGHTS_DIR", paths.get("weights_dir", "")).strip()
             self.SUMMARY_OUTPUT_DIR = paths.get(
                 "SUMMARY_OUTPUT_DIR", paths.get("summary_output_dir", "")
-            )
+            ).strip()
             self.OUTPUT_STORAGE = paths.get(
-                "OUTPUT_STORAGE", paths.get("output_storage", "")
-            )
-            self.LOGMES_DIR = paths.get("LOGMES_DIR", paths.get("logmes_dir", ""))
-            self.WORKING_DIR = paths.get("WORKING_DIR", paths.get("working_dir", ""))
+                "OUTPUT_STORAGE",
+                paths.get(
+                    "output_storage",
+                    r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Temporary Test result",
+                ),
+            ).strip()
+            if not self.OUTPUT_STORAGE:
+                self.OUTPUT_STORAGE = (
+                    r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Temporary Test result"
+                )
+            self.WORKING_DIR = paths.get("WORKING_DIR", paths.get("working_dir", "")).strip()
             self.ERROR_CODE_FILE = paths.get(
                 "ERROR_CODE_FILE", paths.get("error_code_file", "errorCode.txt")
-            )
-            self.PROCESS_RESULT_DIR = paths.get(
-                "PROCESS_RESULT_DIR",
-                paths.get("process_result_dir", "C:/ProcessResults"),
-            )
-            self.JSON_FILENAME_PATH = paths.get(
-                "JSON_FILENAME_PATH", paths.get("json_filename_path", "")
-            )
+            ).strip()
 
             settings = self.config["Settings"]
             self.CONFIDENCE_THRESHOLD = float(
                 settings.get(
                     "CONFIDENCE_THRESHOLD", settings.get("confidence_threshold", 0.98)
                 )
-            )
-            self.STABILITY_WAIT = int(
-                settings.get("STABILITY_WAIT", settings.get("stability_wait", 2))
-            )
-            self.STABILITY_CHECKS = int(
-                settings.get("STABILITY_CHECKS", settings.get("stability_checks", 2))
-            )
-            self.COPY_RETRIES = int(
-                settings.get("COPY_RETRIES", settings.get("copy_retries", 3))
-            )
-            self.COPY_VERIFY_WAIT = int(
-                settings.get("COPY_VERIFY_WAIT", settings.get("copy_verify_wait", 1))
             )
             self.MODEL_MISSING_BEHAVIOR = int(
                 settings.get(
@@ -1262,13 +1300,50 @@ class DefectDetectionUI(QMainWindow):
                     "SUMMARY_MAX_ENTRIES", settings.get("summary_max_entries", 5000)
                 )
             )
+            if hasattr(self, "dry_run_cb"):
+                self.DRY_RUN = self.dry_run_cb.isChecked()
+            else:
+                dry_run_val = str(
+                    settings.get("dry_run", settings.get("dry_run_mode", "False"))
+                ).strip().lower()
+                self.DRY_RUN = dry_run_val in ("true", "1", "yes")
+
+            # ViTrox Automation Settings
+            vitrox_sec = self.config["ViTroxAutomation"] if self.config.has_section("ViTroxAutomation") else {}
+            self.ENABLE_VITROX_PASTE = vitrox_sec.getboolean("enable_vitrox_paste", fallback=True) if hasattr(vitrox_sec, "getboolean") else True
+            self.VITROX_WINDOW_TITLE = vitrox_sec.get("window_title", fallback="ViTrox Verification Tool Solution") if hasattr(vitrox_sec, "get") else "ViTrox Verification Tool Solution"
+            self.VITROX_BARCODE_MODE = vitrox_sec.get("barcode_mode", fallback="Auto") if hasattr(vitrox_sec, "get") else "Auto"
+            self.VITROX_PRESS_ENTER = vitrox_sec.getboolean("press_enter", fallback=True) if hasattr(vitrox_sec, "getboolean") else True
+            self.VITROX_CLICK_OK = vitrox_sec.getboolean("click_ok", fallback=False) if hasattr(vitrox_sec, "getboolean") else False
+            self.VITROX_BRING_TO_FRONT = vitrox_sec.getboolean("bring_to_front", fallback=True) if hasattr(vitrox_sec, "getboolean") else True
+
+            if hasattr(self, "settings"):
+                self.settings.update(
+                    {
+                        "enable_summary_ini": settings.getboolean(
+                            "enable_summary_ini", fallback=True
+                        ),
+                        "enable_json_read": settings.getboolean(
+                            "enable_json_read", fallback=False
+                        ),
+                        "confidence_threshold": self.CONFIDENCE_THRESHOLD,
+                        "model_missing_behavior": self.MODEL_MISSING_BEHAVIOR,
+                        "dry_run": self.DRY_RUN,
+                        "enable_vitrox_paste": self.ENABLE_VITROX_PASTE,
+                        "vitrox_window_title": self.VITROX_WINDOW_TITLE,
+                        "vitrox_barcode_mode": self.VITROX_BARCODE_MODE,
+                        "vitrox_press_enter": self.VITROX_PRESS_ENTER,
+                        "vitrox_click_ok": self.VITROX_CLICK_OK,
+                        "vitrox_bring_to_front": self.VITROX_BRING_TO_FRONT,
+                    }
+                )
 
             self.SUPPORTED_EXTENSIONS = (".jpg",)
 
             for _dir, _name in [
                 (self.SUMMARY_OUTPUT_DIR, "SUMMARY_OUTPUT_DIR"),
                 (self.WORKING_DIR, "WORKING_DIR"),
-                (self.PROCESS_RESULT_DIR, "PROCESS_RESULT_DIR"),
+                (self.OUTPUT_STORAGE, "OUTPUT_STORAGE"),
             ]:
                 if _dir:
                     try:
@@ -1292,7 +1367,45 @@ class DefectDetectionUI(QMainWindow):
 
             self.error_code_map = self.load_error_code_map(self.ERROR_CODE_FILE)
 
+            # --- SYNC / LOCAL CACHE CONFIGURATION ---
+            # Local Cache Folder Structure (hardcoded):
+            # cache/
+            # ├── weights/            (Temporary AI model weights .pt)
+            # ├── summary/            (Temporary summary.ini output logs)
+            # └── unknown_collection/ (Temporary unclassified defect images before server sync)
+            self.CACHE_DIR = os.path.join(base_dir, "cache")
+            self.CACHE_WEIGHTS_DIR = os.path.join(self.CACHE_DIR, "weights")
+            self.CACHE_SUMMARY_DIR = os.path.join(self.CACHE_DIR, "summary")
+            self.CACHE_UNKNOWN_DIR = os.path.join(self.CACHE_DIR, "unknown_collection")
+
+            if self.config.has_section("Sync"):
+                sync_sec = self.config["Sync"]
+            else:
+                sync_sec = {}
+
+            self.SYNC_ENABLED = sync_sec.getboolean("enable_sync_cache", fallback=False)
+            self.SYNC_CACHE_WEIGHTS = sync_sec.getboolean("cache_weights", fallback=True)
+            self.SYNC_DELETE_MODEL = sync_sec.getboolean("delete_model_after_process", fallback=True)
+            self.SYNC_PUSH_SERVER = sync_sec.getboolean("push_data_to_server", fallback=True)
+            self.SYNC_PUSH_UNKNOWN = sync_sec.getboolean("push_unknown", fallback=True)
+            self.SYNC_CLEANUP_MODE = sync_sec.get(
+                "cleanup_mode", "Delete When Switching to Next Model (Recommended)"
+            ).strip()
+
+            # Automatically ensure all empty cache subfolders exist
+            for sub_dir in [self.CACHE_DIR, self.CACHE_WEIGHTS_DIR, self.CACHE_SUMMARY_DIR, self.CACHE_UNKNOWN_DIR]:
+                try:
+                    os.makedirs(sub_dir, exist_ok=True)
+                except Exception:
+                    pass
+
+            if self.SYNC_ENABLED:
+                self.signals.log.emit(f"    [SYNC] Local Cache Pipeline ENABLED: '{self.CACHE_DIR}'")
+
             self.signals.log.emit("[OK] Configuration loaded successfully")
+            self.signals.log.emit(
+                f"Monitored path: '{self.OUTPUT_DIR}' | Prefix: '{self.MACHINE_PREFIX or 'None'}' (Mode: {self.OUTPUT_DIR_MODE})"
+            )
 
         except Exception as e:
             # Log but do NOT re-raise — a config error must not crash the whole dashboard
@@ -1300,29 +1413,207 @@ class DefectDetectionUI(QMainWindow):
             # Set safe defaults so the rest of the UI still initialises
             if not hasattr(self, "CONFIDENCE_THRESHOLD"):
                 self.CONFIDENCE_THRESHOLD = 0.98
-            if not hasattr(self, "STABILITY_WAIT"):
-                self.STABILITY_WAIT = 2
-            if not hasattr(self, "STABILITY_CHECKS"):
-                self.STABILITY_CHECKS = 2
-            if not hasattr(self, "COPY_RETRIES"):
-                self.COPY_RETRIES = 3
-            if not hasattr(self, "COPY_VERIFY_WAIT"):
-                self.COPY_VERIFY_WAIT = 1
             if not hasattr(self, "MODEL_MISSING_BEHAVIOR"):
                 self.MODEL_MISSING_BEHAVIOR = 0
             if not hasattr(self, "SUMMARY_MAX_ENTRIES"):
                 self.SUMMARY_MAX_ENTRIES = 5000
             if not hasattr(self, "SUMMARY_OUTPUT_DIR"):
                 self.SUMMARY_OUTPUT_DIR = ""
+            if not hasattr(self, "OUTPUT_STORAGE") or not self.OUTPUT_STORAGE:
+                self.OUTPUT_STORAGE = (
+                    r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Temporary Test result"
+                )
             if not hasattr(self, "WORKING_DIR"):
                 self.WORKING_DIR = ""
-            if not hasattr(self, "PROCESS_RESULT_DIR"):
-                self.PROCESS_RESULT_DIR = "C:/ProcessResults"
+            if not hasattr(self, "DRY_RUN"):
+                self.DRY_RUN = False
             if not hasattr(self, "customer_config"):
                 self.customer_config = configparser.ConfigParser()
                 self.customer_config["CLIENT"] = {}
             if not hasattr(self, "error_code_map"):
                 self.error_code_map = {}
+
+    def import_model_to_cache(self, model_filename):
+        """
+        Import/download weights model (.pt) from server/network WEIGHTS_DIR
+        into local cache/weights directory for fast local classification.
+        Returns: (model_path, success_bool)
+        """
+        if not getattr(self, "SYNC_ENABLED", False) or not getattr(self, "SYNC_CACHE_WEIGHTS", False):
+            direct_path = os.path.join(self.WEIGHTS_DIR, model_filename)
+            return direct_path, os.path.isfile(direct_path)
+
+        weights_target_dir = getattr(self, "CACHE_WEIGHTS_DIR", os.path.join(self.CACHE_DIR, "weights"))
+        os.makedirs(weights_target_dir, exist_ok=True)
+        local_model_path = os.path.join(weights_target_dir, model_filename)
+        server_model_path = os.path.join(self.WEIGHTS_DIR, model_filename)
+
+        # Check if model exists on server
+        if not os.path.isfile(server_model_path):
+            # Check if already in local cache/weights as fallback
+            if os.path.isfile(local_model_path):
+                self.signals.log.emit(
+                    f"[SYNC] Model {model_filename} not found on server, but found in local cache/weights. Using local copy."
+                )
+                self.current_cached_model = model_filename
+                return local_model_path, True
+            return local_model_path, False
+
+        # If already cached locally, check file integrity (size match)
+        if os.path.isfile(local_model_path):
+            try:
+                server_size = os.path.getsize(server_model_path)
+                local_size = os.path.getsize(local_model_path)
+                if server_size == local_size and local_size > 0:
+                    self.signals.log.emit(
+                        f"[SYNC] Using cached local model: {model_filename} ({local_size / (1024*1024):.2f} MB)"
+                    )
+                    self.current_cached_model = model_filename
+                    return local_model_path, True
+            except Exception:
+                pass
+
+        # Copy model from server to local cache/weights
+        try:
+            self.signals.log.emit(
+                f"[SYNC] Importing weights model {model_filename} from network to local cache/weights..."
+            )
+            shutil.copy2(server_model_path, local_model_path)
+            model_size_mb = os.path.getsize(local_model_path) / (1024 * 1024)
+            self.signals.log.emit(
+                f"[SYNC] Successfully imported {model_filename} to local cache/weights ({model_size_mb:.2f} MB)"
+            )
+            self.current_cached_model = model_filename
+            return local_model_path, True
+        except Exception as e:
+            self.signals.log.emit(
+                f"[SYNC] Failed to cache model {model_filename} locally: {e}. Falling back to server path."
+            )
+            return server_model_path, os.path.isfile(server_model_path)
+
+    def cleanup_cached_model(self, model_filename=None):
+        """
+        Delete cache/temporary model weights on local drive (cache/weights) to free space and prepare for next model.
+        """
+        target_dir = getattr(self, "CACHE_WEIGHTS_DIR", os.path.join(getattr(self, "CACHE_DIR", ""), "weights"))
+        if not target_dir or not os.path.exists(target_dir):
+            return
+
+        target_file = model_filename or getattr(self, "current_cached_model", None)
+        if target_file:
+            local_path = os.path.join(target_dir, target_file)
+            if os.path.isfile(local_path):
+                try:
+                    os.remove(local_path)
+                    self.signals.log.emit(
+                        f"[SYNC] Deleted local cached model: {target_file}"
+                    )
+                except Exception as e:
+                    self.signals.log.emit(
+                        f"[SYNC] Failed to delete local cached model {target_file}: {e}"
+                    )
+            if self.current_cached_model == target_file:
+                self.current_cached_model = None
+        else:
+            # Clean all .pt files in cache/weights directory
+            try:
+                for f in os.listdir(target_dir):
+                    if f.endswith(".pt"):
+                        p = os.path.join(target_dir, f)
+                        try:
+                            os.remove(p)
+                            self.signals.log.emit(f"[SYNC] Cleaned cached model: {f}")
+                        except Exception:
+                            pass
+                self.current_cached_model = None
+            except Exception as e:
+                self.signals.log.emit(f"[SYNC] Error cleaning weights cache dir: {e}")
+
+    def push_data_to_server(self, original_folder, target_folder, board_code=None, model_filename=None):
+        """
+        When classification is finished, push all output data (yoloAI.json, updated logs, unknown collections)
+        from local working/target folder to the network / server folder.
+        """
+        if not getattr(self, "SYNC_ENABLED", False) or not getattr(self, "SYNC_PUSH_SERVER", False):
+            return
+
+        try:
+            self.signals.log.emit(
+                f"[SYNC] Pushing processed data to server for {os.path.basename(original_folder)}..."
+            )
+            # If target_folder differs from original_folder (e.g. processed locally / dry-run), push results
+            if os.path.abspath(original_folder) != os.path.abspath(target_folder):
+                local_yolo_json = os.path.join(target_folder, "yoloAI.json")
+                if os.path.isfile(local_yolo_json):
+                    remote_yolo_json = os.path.join(original_folder, "yoloAI.json")
+                    try:
+                        shutil.copy2(local_yolo_json, remote_yolo_json)
+                        self.signals.log.emit(f"   [SYNC] Pushed yoloAI.json to server folder.")
+                    except Exception as e:
+                        self.signals.log.emit(f"   [SYNC] Failed to push yoloAI.json: {e}")
+
+                for root, dirs, files in os.walk(target_folder):
+                    for file in files:
+                        if file.endswith(("_annotated.jpg", ".txt", ".json")) and file != "3D_rep.txt":
+                            rel_path = os.path.relpath(os.path.join(root, file), target_folder)
+                            dest_file = os.path.join(original_folder, rel_path)
+                            try:
+                                os.makedirs(os.path.dirname(dest_file), exist_ok=True)
+                                shutil.copy2(os.path.join(root, file), dest_file)
+                            except Exception:
+                                pass
+
+            # Push unknown collections from cache/unknown_collection to server OUTPUT_STORAGE
+            if (
+                getattr(self, "SYNC_PUSH_UNKNOWN", True)
+                and hasattr(self, "CACHE_UNKNOWN_DIR")
+                and os.path.exists(self.CACHE_UNKNOWN_DIR)
+            ):
+                storage_base = (
+                    getattr(self, "OUTPUT_STORAGE", "")
+                    or r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Temporary Test result"
+                )
+                server_unknown_root = os.path.join(storage_base, "Unknown_Collection")
+                try:
+                    pushed_unknown = 0
+                    for root, dirs, files in os.walk(self.CACHE_UNKNOWN_DIR):
+                        for file in files:
+                            if file == ".gitkeep":
+                                continue
+                            src_file = os.path.join(root, file)
+                            rel_p = os.path.relpath(src_file, self.CACHE_UNKNOWN_DIR)
+                            dst_file = os.path.join(server_unknown_root, rel_p)
+                            os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+                            shutil.copy2(src_file, dst_file)
+                            try:
+                                os.remove(src_file)
+                            except Exception:
+                                pass
+                            pushed_unknown += 1
+                    if pushed_unknown > 0:
+                        self.signals.log.emit(f"   [SYNC] Pushed {pushed_unknown} unknown defect image(s) to server Storage.")
+                except Exception as e:
+                    self.signals.log.emit(f"   [WARN] Error pushing unknown images to server: {e}")
+
+            # Push summary logs from cache/summary to server SUMMARY_OUTPUT_DIR
+            if hasattr(self, "CACHE_SUMMARY_DIR") and os.path.exists(self.CACHE_SUMMARY_DIR):
+                try:
+                    for file in os.listdir(self.CACHE_SUMMARY_DIR):
+                        if file.endswith(".ini") and file != ".gitkeep":
+                            src_sum = os.path.join(self.CACHE_SUMMARY_DIR, file)
+                            dst_sum = os.path.join(self.SUMMARY_OUTPUT_DIR, file)
+                            os.makedirs(self.SUMMARY_OUTPUT_DIR, exist_ok=True)
+                            shutil.copy2(src_sum, dst_sum)
+                except Exception as e:
+                    self.signals.log.emit(f"   [WARN] Error pushing summary log to server: {e}")
+
+            self.signals.log.emit(
+                f"[SYNC] Data synchronization to server completed for {os.path.basename(original_folder)}."
+            )
+        except Exception as e:
+            self.signals.log.emit(
+                f"[SYNC] Error pushing data to server for {os.path.basename(original_folder)}: {e}"
+            )
 
     @pyqtSlot(str, str)
     def show_barcode_dialog(self, folder_name, message):
@@ -1340,6 +1631,13 @@ class DefectDetectionUI(QMainWindow):
 
     def get_all_run_folders(self):
         folders = []
+        if not getattr(self, "OUTPUT_DIR", ""):
+            return folders
+        if not os.path.isdir(self.OUTPUT_DIR):
+            self.signals.log.emit(
+                f"[WARN] Monitored directory not found or inaccessible: '{self.OUTPUT_DIR}'"
+            )
+            return folders
         try:
             for f in os.listdir(self.OUTPUT_DIR):
                 if "[@$@]" in f:
@@ -1349,57 +1647,499 @@ class DefectDetectionUI(QMainWindow):
         except Exception as e:
             self.signals.log.emit(f"[WARN] Error reading {self.OUTPUT_DIR}: {e}")
 
-        if getattr(self, "MACHINE_PREFIX", ""):
+        prefix = getattr(self, "MACHINE_PREFIX", "").strip()
+        if prefix:
             folders = [
                 f
                 for f in folders
-                if os.path.basename(f).startswith(self.MACHINE_PREFIX)
+                if os.path.basename(f).lower().startswith(prefix.lower())
             ]
         return sorted(folders, key=os.path.getmtime)
 
+    def is_folder_processed(self, folder):
+        """Check if folder has already been processed by checking for yoloAI.json."""
+        return os.path.isfile(os.path.join(folder, "yoloAI.json"))
+
+    def write_yolo_ai_json(
+        self,
+        folder,
+        board_code,
+        model_filename,
+        serial_number,
+        final_result,
+        start_time,
+        end_time,
+        total_images,
+        falsecall_count,
+        truecall_count,
+        total_unknown,
+        processed_image_details,
+    ):
+        """Write or update yoloAI.json directly in the machine folder to mark it as processed."""
+        log_path = os.path.join(folder, "yoloAI.json")
+        tmp_path = os.path.join(folder, "yoloAI.json.tmp")
+
+        customer_name, division_name = self.get_customer_info(board_code)
+
+        entry = {
+            "serial_number": serial_number,
+            "final_result": final_result,
+            "start_time": (
+                start_time.strftime("%Y-%m-%d %H:%M:%S")
+                if isinstance(start_time, datetime)
+                else str(start_time)
+            ),
+            "end_time": (
+                end_time.strftime("%Y-%m-%d %H:%M:%S")
+                if isinstance(end_time, datetime)
+                else str(end_time)
+            ),
+            "total_images": total_images,
+            "falsecall": falsecall_count,
+            "truecall": truecall_count,
+            "unknown": total_unknown,
+            "processed_images": [
+                {
+                    "original_image": item[0],
+                    "class_name": item[1],
+                    "output_image": item[2],
+                    "defect_comment": item[3] if len(item) > 3 else "",
+                }
+                for item in processed_image_details
+            ],
+        }
+
+        payload = {
+            "model_name": board_code,
+            "model_file": model_filename,
+            "customer": customer_name,
+            "division": division_name,
+            "last_processed": datetime.now().isoformat(),
+            "final_result": final_result,
+            "serials": [entry],
+        }
+
+        if os.path.isfile(log_path):
+            try:
+                with open(log_path, "r", encoding="utf-8") as f:
+                    existing = json.load(f)
+                if isinstance(existing, dict) and "serials" in existing:
+                    existing["serials"].append(entry)
+                    if final_result == "FAIL":
+                        existing["final_result"] = "FAIL"
+                    existing["last_processed"] = datetime.now().isoformat()
+                    payload = existing
+            except Exception:
+                pass
+
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(payload, f, indent=2)
+            os.replace(tmp_path, log_path)
+            self.signals.log.emit(
+                f"[OK] Wrote yoloAI.json to {os.path.basename(folder)}"
+            )
+            return True
+        except Exception as e:
+            self.signals.log.emit(
+                f"[WARN] Failed to write yoloAI.json in {folder}: {e}"
+            )
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
+            return False
+
+    def delete_pass_component_files(self, folder, primary_img_path, refdes=None):
+        """
+        Automatically delete the PASS (falsecall) image, plus any companion / follower
+        images and .pgm files with the same reference designator (refdes).
+        """
+        deleted_files = []
+
+        # 1. Delete the primary PASS image
+        try:
+            if os.path.isfile(primary_img_path):
+                os.remove(primary_img_path)
+                deleted_files.append(os.path.basename(primary_img_path))
+        except Exception as e:
+            self.signals.log.emit(
+                f"  [WARN] Failed to delete PASS image {os.path.basename(primary_img_path)}: {e}"
+            )
+
+        # 2. Delete direct companion .pgm file (same stem as primary image)
+        primary_stem = os.path.splitext(primary_img_path)[0]
+        companion_pgm = primary_stem + ".pgm"
+        if os.path.isfile(companion_pgm):
+            try:
+                os.remove(companion_pgm)
+                deleted_files.append(os.path.basename(companion_pgm))
+            except Exception as e:
+                self.signals.log.emit(
+                    f"  [WARN] Failed to delete companion .pgm {os.path.basename(companion_pgm)}: {e}"
+                )
+
+        # 3. If refdes is provided, delete all companion/follower images and .pgm files with matching refdes
+        if refdes:
+            ref_lower = refdes.lower()
+            try:
+                for fn in os.listdir(folder):
+                    full_p = os.path.join(folder, fn)
+                    if not os.path.isfile(full_p):
+                        continue
+                    stem, ext = os.path.splitext(fn)
+                    ext_lower = ext.lower()
+                    if ext_lower in (".jpg", ".jpeg", ".png", ".pgm"):
+                        tokens = [t.lower() for t in re.split(r"[_\-]", stem)]
+                        extracted = self.extract_refdes_from_filename(fn)
+                        if ref_lower in tokens or (extracted and extracted.lower() == ref_lower):
+                            try:
+                                if os.path.isfile(full_p):
+                                    os.remove(full_p)
+                                    deleted_files.append(fn)
+                            except Exception as e:
+                                self.signals.log.emit(
+                                    f"  [WARN] Failed to delete {fn}: {e}"
+                                )
+            except Exception as e:
+                self.signals.log.emit(
+                    f"  [WARN] Error scanning folder for refdes {refdes} cleanup: {e}"
+                )
+
+        if deleted_files:
+            unique_deleted = list(dict.fromkeys(deleted_files))
+            self.signals.log.emit(
+                f"[DELETE PASS] Cleaned {len(unique_deleted)} file(s) for refdes '{refdes}': {', '.join(unique_deleted[:5])}{'...' if len(unique_deleted) > 5 else ''}"
+            )
+
+    # ============================================================
+    # POST-CLASSIFICATION CLEANUP HELPERS (PASS COMPONENTS)
+    # ============================================================
+
+    def _prune_components_recursive(self, obj, passed_lower):
+        """Recursively walk JSON and remove component dicts whose ref_des is in passed_lower."""
+        removed = 0
+        if isinstance(obj, list):
+            result = []
+            for item in obj:
+                if isinstance(item, dict):
+                    meta = item.get("metadata")
+                    ai_r = item.get("ai_result")
+                    if (
+                        isinstance(meta, dict)
+                        and "ref_des" in meta
+                        and isinstance(ai_r, list)
+                    ):
+                        raw_rd = str(meta["ref_des"]).strip().lower()
+                        clean_rd = raw_rd.split(":")[-1].strip() if ":" in raw_rd else raw_rd
+                        if raw_rd in passed_lower or clean_rd in passed_lower:
+                            removed += 1
+                            continue
+                    elif "ref_des" in item:
+                        raw_rd = str(item["ref_des"]).strip().lower()
+                        clean_rd = raw_rd.split(":")[-1].strip() if ":" in raw_rd else raw_rd
+                        if raw_rd in passed_lower or clean_rd in passed_lower:
+                            removed += 1
+                            continue
+                pruned_item, sub = self._prune_components_recursive(item, passed_lower)
+                result.append(pruned_item)
+                removed += sub
+            return result, removed
+        elif isinstance(obj, dict):
+            result_dict = {}
+            for k, v in obj.items():
+                pruned_v, sub = self._prune_components_recursive(v, passed_lower)
+                result_dict[k] = pruned_v
+                removed += sub
+            return result_dict, removed
+        return obj, 0
+
+    def prune_airesult_json(self, folder, passed_lower):
+        """Feature 1: Remove pass component records from AIRESULT.json based on refdes."""
+        json_path = os.path.join(folder, "AIRESULT.json")
+        if not os.path.isfile(json_path):
+            return
+        try:
+            with open(json_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            pruned_data, removed = self._prune_components_recursive(data, passed_lower)
+            if removed > 0:
+                tmp_path = json_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(pruned_data, f, indent=2)
+                os.replace(tmp_path, json_path)
+                self.signals.log.emit(
+                    f"  [CLEANUP-1] AIRESULT.json: {removed} pass component record(s) removed."
+                )
+        except Exception as e:
+            self.signals.log.emit(f"  [WARN] Error pruning AIRESULT.json: {e}")
+
+    def zero_errcode_in_rep(self, folder, passed_lower):
+        """Feature 2: In cpi*.rep, change ErrCode (col 8) to '0' and clear defect desc for passed refdes."""
+        try:
+            rep_files = [
+                f for f in os.listdir(folder)
+                if f.lower().startswith("cpi") and f.lower().endswith(".rep")
+            ]
+            if not rep_files:
+                return
+
+            rep_path = os.path.join(folder, rep_files[0])
+            with open(rep_path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+
+            data_start_idx = 0
+            for idx, line in enumerate(lines):
+                if "RefDes" in line and "Feeder" in line:
+                    data_start_idx = idx + 1
+                    break
+
+            modified_count = 0
+            new_lines = list(lines)
+            for i in range(data_start_idx, len(lines)):
+                stripped = lines[i].strip()
+                if not stripped:
+                    continue
+                parts = stripped.split()
+                if len(parts) <= 8:
+                    continue
+
+                raw_rd = parts[0]
+                refdes = raw_rd.split(":")[-1].lower() if ":" in raw_rd else raw_rd.lower()
+
+                if refdes in passed_lower and parts[8] != "0":
+                    parts[8] = "0"
+                    # Zero out / drop columns 9+
+                    new_parts = parts[:9]
+                    leading_ws = lines[i][: len(lines[i]) - len(lines[i].lstrip())]
+                    new_lines[i] = leading_ws + " ".join(new_parts) + "\n"
+                    modified_count += 1
+
+            if modified_count > 0:
+                tmp_path = rep_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    f.writelines(new_lines)
+                os.replace(tmp_path, rep_path)
+                self.signals.log.emit(
+                    f"  [CLEANUP-2] {os.path.basename(rep_path)}: ErrCode zeroed for {modified_count} line(s)."
+                )
+        except Exception as e:
+            self.signals.log.emit(f"  [WARN] Error modifying .rep file: {e}")
+
+    def remove_from_3d_info(self, folder, passed_lower):
+        """Feature 3: Remove lines from 3D_info.txt matching passed refdes."""
+        info_path = os.path.join(folder, "3D_info.txt")
+        if not os.path.isfile(info_path):
+            return
+        try:
+            with open(info_path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+            kept, removed = [], 0
+            for line in lines:
+                line_lower = line.lower()
+                if any(rd in line_lower for rd in passed_lower):
+                    removed += 1
+                else:
+                    kept.append(line)
+            if removed > 0:
+                tmp_path = info_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    f.writelines(kept)
+                os.replace(tmp_path, info_path)
+                self.signals.log.emit(
+                    f"  [CLEANUP-3] 3D_info.txt: {removed} line(s) removed."
+                )
+        except Exception as e:
+            self.signals.log.emit(f"  [WARN] Error modifying 3D_info.txt: {e}")
+
+    def remove_from_3d_rep(self, folder, passed_lower):
+        """Feature 4: Remove lines from 3D_rep.txt matching passed refdes."""
+        rep_path = os.path.join(folder, "3D_rep.txt")
+        if not os.path.isfile(rep_path):
+            return
+        try:
+            with open(rep_path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+            kept, removed = [], 0
+            for line in lines:
+                line_lower = line.lower()
+                if line.startswith("Board:"):
+                    kept.append(line)
+                    continue
+                if any(rd in line_lower for rd in passed_lower):
+                    removed += 1
+                else:
+                    kept.append(line)
+            if removed > 0:
+                tmp_path = rep_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    f.writelines(kept)
+                os.replace(tmp_path, rep_path)
+                self.signals.log.emit(
+                    f"  [CLEANUP-4] 3D_rep.txt: {removed} line(s) removed."
+                )
+        except Exception as e:
+            self.signals.log.emit(f"  [WARN] Error modifying 3D_rep.txt: {e}")
+
+    def modify_repair_ticket(self, folder, passed_lower):
+        """
+        Feature 5: Edit repairTicket_pre.txt for all components classified as PASS.
+
+        Line format (space-separated tokens):
+          <refdes> ... <errcode> [#]pass ... <2D.jpg> <3D.jpg> - <status>
+
+        For every line containing a passed refdes AND a [#]... token:
+          1. Token immediately BEFORE the [#]... token  ->  '0'  (error code)
+          2. Force the [#] token itself to '[#]pass'
+          3. Last 4 tokens  ->  'noImage noImage - -'   (image section cleared)
+
+        Before:  j4 ... 200 [#]pass 0 date user E_3428_j4.jpg D_j4.jpg - noImage
+        After:   j4 ... 0 [#]pass 0 date user noImage noImage - -
+        """
+        ticket_path = os.path.join(folder, "repairTicket_pre.txt")
+        if not os.path.isfile(ticket_path):
+            return
+        try:
+            with open(ticket_path, "r", encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+
+            modified_count = 0
+            new_lines = []
+            for line in lines:
+                line_lower = line.lower()
+                if "[#]" in line and any(rd in line_lower for rd in passed_lower):
+                    eol = "\r\n" if line.endswith("\r\n") else "\n"
+                    tokens = line.rstrip("\r\n").split()
+
+                    # Find the token that starts with [#] (e.g. "[#]pass")
+                    hash_idx = next(
+                        (i for i, t in enumerate(tokens) if t.startswith("[#]")),
+                        None,
+                    )
+
+                    if hash_idx is not None:
+                        # 1. Token immediately before [#] token -> '0' (error code)
+                        if hash_idx > 0:
+                            tokens[hash_idx - 1] = "0"
+
+                        # 2. Force the [#] token itself to '[#]pass'
+                        tokens[hash_idx] = "[#]pass"
+
+                        # 3. Last 4 tokens -> image section cleared
+                        if len(tokens) >= 4:
+                            tokens[-4] = "noImage"
+                            tokens[-3] = "noImage"
+                            tokens[-2] = "-"
+                            tokens[-1] = "-"
+
+                    line = " ".join(tokens) + eol
+                    modified_count += 1
+                new_lines.append(line)
+
+            if modified_count > 0:
+                tmp_path = ticket_path + ".tmp"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    f.writelines(new_lines)
+                os.replace(tmp_path, ticket_path)
+                self.signals.log.emit(
+                    f"  [CLEANUP-5] repairTicket_pre.txt: {modified_count} line(s) modified."
+                )
+        except Exception as e:
+            self.signals.log.emit(
+                f"  [WARN] Error modifying repairTicket_pre.txt: {e}"
+            )
+
+    def post_classify_cleanup(self, folder, passed_refdes):
+        """Orchestrate post-classification cleanup for all PASS components."""
+        if not passed_refdes:
+            return
+
+        passed_lower = {r.strip().lower() for r in passed_refdes if r and r.strip()}
+        if not passed_lower:
+            return
+
+        self.signals.log.emit(
+            f"🧹 [POST-CLEANUP] Cleaning files for {len(passed_lower)} passed refdes: {', '.join(sorted(passed_lower))}"
+        )
+        self.prune_airesult_json(folder, passed_lower)
+        self.zero_errcode_in_rep(folder, passed_lower)
+        self.remove_from_3d_info(folder, passed_lower)
+        self.remove_from_3d_rep(folder, passed_lower)
+        self.modify_repair_ticket(folder, passed_lower)
+
+    def read_summary_config_safe(self, summary_ini):
+        """Safely read an INI file, auto-repairing or filtering any malformed lines if needed."""
+        config = configparser.ConfigParser(strict=False)
+        config.optionxform = str
+        if not os.path.exists(summary_ini):
+            config["Data"] = {}
+            return config
+
+        try:
+            config.read(summary_ini, encoding="utf-8")
+            if "Data" not in config:
+                config["Data"] = {}
+            return config
+        except Exception as e:
+            self.signals.log.emit(
+                f"[WARN] Error reading {os.path.basename(summary_ini)}: {e}. Attempting auto-recovery..."
+            )
+            try:
+                with open(summary_ini, "r", encoding="utf-8", errors="ignore") as f:
+                    raw_lines = f.readlines()
+                clean_lines = []
+                for line in raw_lines:
+                    s = line.strip()
+                    if not s or s.startswith("#") or s.startswith(";") or s.startswith("[") or "=" in line or ":" in line:
+                        clean_lines.append(line)
+                config.read_string("".join(clean_lines))
+                if "Data" not in config:
+                    config["Data"] = {}
+                return config
+            except Exception as e_recovery:
+                self.signals.log.emit(f"[ERROR] Could not recover {os.path.basename(summary_ini)}: {e_recovery}")
+                config["Data"] = {}
+                return config
+
     def get_active_summary_path(self):
-        """Find the active summary file based on entry limit"""
-        base_name = "summary.ini"
+        """Find the active summary file based on entry limit (directly targets highest index)"""
         max_entries = getattr(self, "SUMMARY_MAX_ENTRIES", 5000)
 
-        # 1. Start with summary.ini
-        current_path = os.path.join(self.SUMMARY_OUTPUT_DIR, base_name)
+        if not getattr(self, "SUMMARY_OUTPUT_DIR", ""):
+            return "summary.ini", "summary.ini"
+
+        os.makedirs(self.SUMMARY_OUTPUT_DIR, exist_ok=True)
+
+        try:
+            existing_files = os.listdir(self.SUMMARY_OUTPUT_DIR)
+        except Exception as e:
+            self.signals.log.emit(f"[WARN] Failed to list summary directory: {e}")
+            return os.path.join(self.SUMMARY_OUTPUT_DIR, "summary.ini"), "summary.ini"
+
+        indices = []
+        for f in existing_files:
+            m = re.match(r"^summary(\d*)\.ini$", f, re.IGNORECASE)
+            if m:
+                num = int(m.group(1)) if m.group(1) else 1
+                indices.append(num)
+
+        highest = max(indices) if indices else 1
+        file_name = "summary.ini" if highest == 1 else f"summary{highest}.ini"
+        current_path = os.path.join(self.SUMMARY_OUTPUT_DIR, file_name)
 
         if not os.path.exists(current_path):
-            return current_path, base_name
+            return current_path, file_name
 
-        # 2. Check if current file is full
-        try:
-            config = configparser.ConfigParser()
-            config.optionxform = str
-            config.read(current_path)
-            if "Data" not in config or len(config["Data"]) < max_entries:
-                return current_path, base_name
-        except Exception:
-            return current_path, base_name
+        config = self.read_summary_config_safe(current_path)
+        count = len(config["Data"]) if "Data" in config else 0
 
-        # 3. Look for summary2.ini, summary3.ini...
-        i = 2
-        while True:
-            file_name = f"summary{i}.ini"
-            current_path = os.path.join(self.SUMMARY_OUTPUT_DIR, file_name)
-            if not os.path.exists(current_path):
-                return current_path, file_name
-
-            try:
-                config = configparser.ConfigParser()
-                config.optionxform = str
-                config.read(current_path)
-                if "Data" not in config or len(config["Data"]) < max_entries:
-                    return current_path, file_name
-            except Exception:
-                return current_path, file_name
-
-            i += 1
-            if i > 1000:  # Safety break
-                break
-
-        return os.path.join(self.SUMMARY_OUTPUT_DIR, "summary.ini"), "summary.ini"
+        if count < max_entries:
+            return current_path, file_name
+        else:
+            next_idx = highest + 1
+            next_file = f"summary{next_idx}.ini"
+            return os.path.join(self.SUMMARY_OUTPUT_DIR, next_file), next_file
 
     def extract_board_model(self, txt_path):
         try:
@@ -1495,16 +2235,86 @@ class DefectDetectionUI(QMainWindow):
             self.signals.log.emit(
                 f"Invalid JSON format in extraBarcode.json ({folder})"
             )
-            return barcode_map
         except Exception as e:
             self.signals.log.emit(
                 f"Error extracting barcode from extraBarcode.json in {folder}: {e}"
             )
-            return barcode_map
+
+        # Fallback to vvtsBarcodes.txt if barcode_map is still empty
+        if not barcode_map:
+            vvts_path = os.path.join(folder, "vvtsBarcodes.txt")
+            if os.path.isfile(vvts_path):
+                try:
+                    with open(vvts_path, "r", encoding="utf-8", errors="ignore") as f:
+                        for line in f:
+                            line = line.strip()
+                            if ":" in line and not line.lower().startswith("panelbarcode:"):
+                                parts = line.split(":", 1)
+                                b_num = parts[0].strip()
+                                b_bc = parts[1].strip()
+                                if b_bc:
+                                    barcode_map[b_num] = {"barcode": b_bc, "board_number": b_num}
+                    if barcode_map:
+                        self.signals.log.emit(
+                            f"[OK] Extracted {len(barcode_map)} board barcodes from vvtsBarcodes.txt"
+                        )
+                except Exception as e:
+                    self.signals.log.emit(f"Error reading vvtsBarcodes.txt: {e}")
+
+        # Fallback to barcodes.txt if barcode_map is still empty
+        if not barcode_map:
+            bc_path = os.path.join(folder, "barcodes.txt")
+            if os.path.isfile(bc_path):
+                try:
+                    with open(bc_path, "r", encoding="utf-8", errors="ignore") as f:
+                        idx = 0
+                        for line in f:
+                            line = line.strip()
+                            if "board barcode" in line.lower() and ":" in line:
+                                b_bc = line.split(":", 1)[1].strip()
+                                if b_bc:
+                                    barcode_map[str(idx)] = {"barcode": b_bc, "board_number": str(idx)}
+                                    idx += 1
+                    if barcode_map:
+                        self.signals.log.emit(
+                            f"[OK] Extracted {len(barcode_map)} board barcodes from barcodes.txt"
+                        )
+                except Exception as e:
+                    self.signals.log.emit(f"Error reading barcodes.txt: {e}")
+
+        return barcode_map
 
     def extract_refdes_from_filename(self, filename):
-        match = re.search(r"([a-z]\d+)", filename, re.IGNORECASE)
-        return match.group(1).lower() if match else None
+        """
+        Extract the reference designator (e.g. 'cr4', 'c549', 'ds1816', 'u200', 'j4')
+        from a component image filename. Supports multi-letter prefixes (CR, DS, TP, SJ, etc.).
+        """
+        if not filename:
+            return None
+        stem = os.path.splitext(os.path.basename(filename))[0]
+        # Remove known status/action suffixes at the end
+        stem_cleaned = re.sub(
+            r"_(?:falsecall|truecall|unknown|pass|fail|crop).*$",
+            "",
+            stem,
+            flags=re.IGNORECASE,
+        )
+
+        # 1. Check tokens separated by _ or - (from right to left)
+        # RefDes is typically the last token before any status suffix
+        tokens = [t for t in re.split(r"[_\-]", stem_cleaned) if t]
+        for token in reversed(tokens):
+            if re.match(r"^[a-zA-Z]+\d+[a-zA-Z0-9]*$", token):
+                return token.lower()
+
+        # 2. Match token preceded by delimiter [_-] or start of string
+        m = re.search(r"(?:^|[_\-])([a-zA-Z]+\d+[a-zA-Z0-9]*)", stem_cleaned)
+        if m:
+            return m.group(1).lower()
+
+        # 3. Fallback: match 1+ letters followed by 1+ digits anywhere
+        m = re.search(r"([a-zA-Z]+\d+)", stem_cleaned)
+        return m.group(1).lower() if m else None
 
     def read_rep_file(self, folder):
         """Read and parse the .rep file to extract defect information"""
@@ -1600,206 +2410,69 @@ class DefectDetectionUI(QMainWindow):
                     snapshot[rel] = None
         return snapshot
 
-    def is_folder_stable(self, folder, wait=None, checks=None):
-        wait = wait if wait is not None else self.STABILITY_WAIT
-        checks = checks if checks is not None else self.STABILITY_CHECKS
-
-        try:
-            last = self._folder_snapshot(folder)
-            for i in range(checks):
-                for _ in range(wait):
-                    if not self.running:
-                        return False
-                    time.sleep(1)
-
-                current = self._folder_snapshot(folder)
-                if current != last:
-                    self.signals.log.emit(
-                        f"Folder {os.path.basename(folder)} not stable (iteration {i+1}/{checks})."
-                    )
-                    last = current
-                else:
-                    self.signals.log.emit(
-                        f"Folder {os.path.basename(folder)} stable check {i+1}/{checks}."
-                    )
-                    last = current
-                    continue
-
-            return True
-        except Exception as e:
-            self.signals.log.emit(f"Error checking folder stability for {folder}: {e}")
-            return False
+    def wait_before_process(self, seconds=1):
+        """Fixed short wait before starting process/copy (replaces stability checks)."""
+        end = time.time() + seconds
+        while time.time() < end:
+            if not self.running:
+                return False
+            time.sleep(0.1)
+        return True
 
     def copy_and_verify(self, src, dst):
-        for attempt in range(1, self.COPY_RETRIES + 1):
-            try:
-                if os.path.exists(dst):
-                    shutil.rmtree(dst, ignore_errors=True)
+        # Single attempt, no retries and no extra waits.
+        try:
+            if os.path.exists(dst):
+                shutil.rmtree(dst, ignore_errors=True)
 
-                shutil.copytree(src, dst)
+            shutil.copytree(src, dst)
+            self.signals.log.emit(
+                f"Copied folder {os.path.basename(src)} -> working dir."
+            )
+
+            src_snap = self._folder_snapshot(src)
+            dst_snap = self._folder_snapshot(dst)
+
+            mismatch = []
+            for rel, sstat in src_snap.items():
+                dstat = dst_snap.get(rel)
+                if sstat is None or dstat is None or sstat[0] != dstat[0]:
+                    mismatch.append(rel)
+
+            if not mismatch:
                 self.signals.log.emit(
-                    f"Copied folder (attempt {attempt}) {os.path.basename(src)} -> working dir."
+                    f"Verification OK for {os.path.basename(src)}."
                 )
+                return True
+            self.signals.log.emit(
+                f"Verification mismatch for {os.path.basename(src)}: {len(mismatch)} files."
+            )
+        except Exception as e:
+            self.signals.log.emit(f"Error copying {src}: {e}")
 
-                src_snap = self._folder_snapshot(src)
-                dst_snap = self._folder_snapshot(dst)
-
-                mismatch = []
-                for rel, sstat in src_snap.items():
-                    dstat = dst_snap.get(rel)
-                    if sstat is None or dstat is None:
-                        mismatch.append(rel)
-                        continue
-                    if sstat[0] != dstat[0]:
-                        mismatch.append(rel)
-
-                if not mismatch:
-                    self.signals.log.emit(
-                        f"Verification OK for {os.path.basename(src)} on attempt {attempt}."
-                    )
-                    return True
-                else:
-                    self.signals.log.emit(
-                        f"Verification mismatch on attempt {attempt} for {os.path.basename(src)}: {len(mismatch)} files."
-                    )
-                    time.sleep(self.COPY_VERIFY_WAIT)
-            except PermissionError as e:
-                self.signals.log.emit(
-                    f"Permission error copying {src} (attempt {attempt}): {e}"
-                )
-                time.sleep(self.COPY_VERIFY_WAIT)
-            except Exception as e:
-                self.signals.log.emit(f"Error copying {src} (attempt {attempt}): {e}")
-                time.sleep(self.COPY_VERIFY_WAIT)
-
-        self.signals.log.emit(
-            f"Failed to copy and verify {os.path.basename(src)} after {self.COPY_RETRIES} attempts."
-        )
+        self.signals.log.emit(f"Failed to copy {os.path.basename(src)}.")
         try:
             shutil.rmtree(dst, ignore_errors=True)
         except Exception:
             pass
         return False
 
-    def get_json_base_filename(self, max_wait_seconds=10, check_interval=0.5):
-        if not self.JSON_FILENAME_PATH:
-            self.signals.log.emit(
-                "[WARN] JSON_FILENAME_PATH not configured in config.ini. Cannot use JSON filename."
-            )
-            return None
-
-        monitor_directory = os.path.abspath(self.JSON_FILENAME_PATH)
-        self.signals.log.emit(
-            f"⏳ Monitoring directory for JSON files: '{monitor_directory}'"
-        )
-
-        if not os.path.isdir(monitor_directory):
-            self.signals.log.emit(
-                f"[ERROR] Configured JSON_FILENAME_PATH is not a valid directory: '{monitor_directory}'. Please check config.ini."
-            )
-            return None
-
-        elapsed_time = 0
-        json_file_path = None
-
-        while elapsed_time < max_wait_seconds:
-            found_json_files = glob.glob(os.path.join(monitor_directory, "*.json"))
-
-            if not found_json_files:
-                self.signals.log.emit(
-                    f"   No JSON files found in '{os.path.basename(monitor_directory)}'. Waiting... ({elapsed_time:.1f}s/{max_wait_seconds}s)"
-                )
-            else:
-                found_json_files.sort(key=os.path.getmtime, reverse=True)
-                latest_json_path = found_json_files[0]
-
-                try:
-                    file_size = os.path.getsize(latest_json_path)
-                    if file_size == 0:
-                        self.signals.log.emit(
-                            f"   Latest JSON file '{os.path.basename(latest_json_path)}' found but is empty. Waiting for content... ({elapsed_time:.1f}s/{max_wait_seconds}s)"
-                        )
-                        time.sleep(check_interval)
-                        elapsed_time += check_interval
-                        QApplication.processEvents()
-                        continue
-
-                    with open(latest_json_path, "r", encoding="utf-8") as f:
-                        content_check = f.read(1024)
-                        if not content_check.strip().startswith(
-                            "{"
-                        ) and not content_check.strip().startswith("["):
-                            self.signals.log.emit(
-                                f"   Latest JSON file '{os.path.basename(latest_json_path)}' content doesn't start with '{{' or '['. Not valid JSON structure. ({elapsed_time:.1f}s/{max_wait_seconds}s)"
-                            )
-                        else:
-                            self.signals.log.emit(
-                                f"[OK] Found and successfully read latest JSON file: '{os.path.basename(latest_json_path)}' ({elapsed_time:.1f}s/{max_wait_seconds}s)"
-                            )
-                            json_file_path = latest_json_path
-                            break
-                except IOError as e:
-                    self.signals.log.emit(
-                        f"   Latest JSON file '{os.path.basename(latest_json_path)}' found but cannot be opened (locked/permission?): {e} ({elapsed_time:.1f}s/{max_wait_seconds}s)"
-                    )
-                except Exception as e:
-                    self.signals.log.emit(
-                        f"   Unexpected error processing JSON file '{os.path.basename(latest_json_path)}': {e} ({elapsed_time:.1f}s/{max_wait_seconds}s)"
-                    )
-
-            time.sleep(check_interval)
-            elapsed_time += check_interval
-            QApplication.processEvents()
-
-        if not json_file_path:
-            self.signals.log.emit(
-                f"[ERROR] Failed to find or read a stable JSON file in '{monitor_directory}' after {max_wait_seconds} seconds."
-            )
-            return None
-
-        base_filename = os.path.splitext(os.path.basename(json_file_path))[0]
-        self.signals.log.emit(
-            f"📄 Successfully extracted base filename from '{os.path.basename(json_file_path)}': '{base_filename}'"
-        )
-        return base_filename
-
-    def create_process_result_file(self, serial_number, final_result, start_time):
-        try:
-            json_base_filename = self.get_json_base_filename()
-
-            if json_base_filename:
-                filename = f"Process_{json_base_filename}.txt"
-                self.signals.log.emit(f"📄 Using JSON-based filename: {filename}")
-            else:
-                timestamp_str = start_time.strftime("%Y%m%d%H%M%S")
-                filename = f"Process_{timestamp_str}_{serial_number}.txt"
-                self.signals.log.emit(
-                    f"[WARN] Fallback to timestamp-based filename: {filename}"
-                )
-
-            filepath = os.path.join(self.PROCESS_RESULT_DIR, filename)
-
-            result_code = "1,1" if final_result == "PASS" else "1,0"
-
-            with open(filepath, "w") as f:
-                f.write(result_code)
-
-            self.signals.log.emit(
-                f"[OK] Process result file created: {filename} ({result_code})"
-            )
-
-        except Exception as e:
-            self.signals.log.emit(
-                f"[WARN] Failed to create process result file for {serial_number}: {e}"
-            )
-
     def save_unknown_image(self, img_path, model_filename):
         try:
-            unknown_root = os.path.join(
-                self.OUTPUT_STORAGE,
-                "Unknown_Collection",
-                model_filename.replace(".pt", ""),
-            )
+            model_sub = model_filename.replace(".pt", "")
+            # If Sync to Server is enabled, save locally to cache/unknown_collection first
+            if getattr(self, "SYNC_ENABLED", False) and hasattr(self, "CACHE_UNKNOWN_DIR"):
+                unknown_root = os.path.join(self.CACHE_UNKNOWN_DIR, model_sub)
+            else:
+                storage_base = (
+                    getattr(self, "OUTPUT_STORAGE", "")
+                    or r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Temporary Test result"
+                )
+                unknown_root = os.path.join(
+                    storage_base,
+                    "Unknown_Collection",
+                    model_sub,
+                )
             os.makedirs(unknown_root, exist_ok=True)
 
             destination = os.path.join(unknown_root, os.path.basename(img_path))
@@ -1818,19 +2491,19 @@ class DefectDetectionUI(QMainWindow):
                 prefix = match.group(1).upper()
             else:
                 self.signals.log.emit(
-                    f"🚨 Could not extract alphabetic prefix from board_code: '{board_code}'."
+                    f"Could not extract alphabetic prefix from board_code: '{board_code}'."
                 )
                 return "UnknownCustomer", "UnknownDivision"
 
             if "CLIENT" not in self.customer_config:
                 self.signals.log.emit(
-                    f"🚨 Section [CLIENT] not present in confcustomer.ini."
+                    f"Section [CLIENT] not present in confcustomer.ini."
                 )
                 return "UnknownCustomer", "UnknownDivision"
 
             if prefix not in self.customer_config["CLIENT"]:
                 self.signals.log.emit(
-                    f"🚨 Board prefix '{prefix}' not found in [CLIENT] section of confcustomer.ini."
+                    f"Board prefix '{prefix}' not found in [CLIENT] section of confcustomer.ini."
                 )
                 return "UnknownCustomer", "UnknownDivision"
 
@@ -1840,19 +2513,48 @@ class DefectDetectionUI(QMainWindow):
                 return customer.strip(), division.strip()
             else:
                 self.signals.log.emit(
-                    f"🚨 Value for prefix '{prefix}' in confcustomer.ini does not contain '|' separator: '{raw_value}'."
+                    f"Value for prefix '{prefix}' in confcustomer.ini does not contain '|' separator: '{raw_value}'."
                 )
                 return "UnknownCustomer", "UnknownDivision"
 
         except Exception as e:
             self.signals.log.emit(
-                f"🚨 Error extracting customer info for '{board_code}': {e}"
+                f"Error extracting customer info for '{board_code}': {e}"
             )
             return f"ErrorCustomer({type(e).__name__})", "ErrorDivision"
+
+    def on_dry_run_toggled(self, checked):
+        self.DRY_RUN = checked
+        self.settings["dry_run"] = checked
+        if checked:
+            self.signals.log.emit(
+                "[MODE] Dry-Run Mode ENABLED: Folders will be copied to working_dir and analyzed there."
+            )
+        else:
+            self.signals.log.emit(
+                "[MODE] Dry-Run Mode DISABLED: Analysis will run directly on original machine folders."
+            )
 
     def start_process(self):
         if self.running:
             return
+
+        # Reload configuration so changes to path, prefix, or settings are picked up dynamically
+        prev_output_dir = getattr(self, "OUTPUT_DIR", "")
+        prev_prefix = getattr(self, "MACHINE_PREFIX", "")
+        self.load_config()
+
+        if self.OUTPUT_DIR != prev_output_dir or self.MACHINE_PREFIX != prev_prefix:
+            with self.lock:
+                self.processed_folders.clear()
+            self.signals.log.emit(
+                f"Path/Prefix changed. Scanning: {self.OUTPUT_DIR} (Prefix: '{self.MACHINE_PREFIX or 'None'}')"
+            )
+        else:
+            self.signals.log.emit(
+                f"Monitoring folder: {self.OUTPUT_DIR} (Prefix: '{self.MACHINE_PREFIX or 'None'}')"
+            )
+
         self.running = True
         self.start_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
@@ -1894,6 +2596,8 @@ class DefectDetectionUI(QMainWindow):
 
         self.blink_timer.stop()
         self.status_indicator.setGraphicsEffect(None)  # Reset any effects
+        if getattr(self, "SYNC_ENABLED", False) and getattr(self, "SYNC_DELETE_MODEL", False):
+            self.cleanup_cached_model()
         self.append_log("⏹ System stopped")
 
     def monitor_folders(self):
@@ -1909,43 +2613,60 @@ class DefectDetectionUI(QMainWindow):
                         if folder in self.processed_folders:
                             continue
 
-                    processed_folder_path = os.path.join(
-                        self.OUTPUT_STORAGE, os.path.basename(folder)
-                    )
-                    if os.path.isdir(processed_folder_path):
-                        self.signals.log.emit(
-                            f"Skipping {os.path.basename(folder)} - already processed."
+                    is_dry = getattr(self, "DRY_RUN", False)
+
+                    # Check if already processed
+                    if is_dry:
+                        dry_dest_folder = os.path.join(
+                            self.WORKING_DIR, os.path.basename(folder)
                         )
-                        with self.lock:
-                            self.processed_folders.add(folder)
+                        if self.is_folder_processed(dry_dest_folder) or self.is_folder_processed(folder):
+                            self.signals.log.emit(
+                                f"Skipping {os.path.basename(folder)} - already processed (yoloAI.json found in dry-run/original folder)."
+                            )
+                            with self.lock:
+                                self.processed_folders.add(folder)
+                            continue
+                    else:
+                        if self.is_folder_processed(folder):
+                            self.signals.log.emit(
+                                f"Skipping {os.path.basename(folder)} - already processed (yoloAI.json found)."
+                            )
+                            with self.lock:
+                                self.processed_folders.add(folder)
+                            continue
+
+                    if not self.wait_before_process(1):
                         continue
 
-                    self.signals.log.emit(
-                        f"Checking stability for {os.path.basename(folder)} ..."
-                    )
-                    stable = self.is_folder_stable(folder)
-                    if not stable:
-                        self.signals.log.emit(
-                            f"{os.path.basename(folder)} not stable; skipping this cycle."
+                    # If Dry-Run mode is on, copy the entire machine folder to working_dir and work there
+                    if is_dry:
+                        dest_folder = os.path.join(
+                            self.WORKING_DIR, os.path.basename(folder)
                         )
-                        continue
-
-                    dest_folder = os.path.join(
-                        self.WORKING_DIR, os.path.basename(folder)
-                    )
-                    ok = self.copy_and_verify(folder, dest_folder)
-                    if not ok:
                         self.signals.log.emit(
-                            f"Skipping processing for {os.path.basename(folder)} due to copy/verify failure."
+                            f"🧪 [DRY-RUN] Copying original folder to working_dir: {os.path.basename(folder)}"
                         )
-                        continue
+                        ok = self.copy_and_verify(folder, dest_folder)
+                        if not ok:
+                            self.signals.log.emit(
+                                f"Skipping processing for {os.path.basename(folder)} due to copy/verify failure in dry-run."
+                            )
+                            continue
+                        target_folder = dest_folder
+                    else:
+                        target_folder = folder
 
-                    txt_path = os.path.join(dest_folder, "3D_rep.txt")
+                    txt_path = os.path.join(target_folder, "3D_rep.txt")
                     if not os.path.isfile(txt_path):
                         self.signals.log.emit(
-                            f"No 3D_rep.txt found in {os.path.basename(dest_folder)}, skipping."
+                            f"No 3D_rep.txt found in {os.path.basename(target_folder)}, skipping."
                         )
-                        shutil.rmtree(dest_folder, ignore_errors=True)
+                        if self.settings.get("enable_vitrox_paste", True):
+                            self.signals.log.emit(
+                                f"[ViTrox Automation] No 3D_rep.txt found. Auto-pasting barcode to ViTrox..."
+                            )
+                            self.trigger_vitrox_auto_paste(target_folder or folder)
                         with self.lock:
                             self.processed_folders.add(folder)
                         continue
@@ -1953,19 +2674,38 @@ class DefectDetectionUI(QMainWindow):
                     board_code = self.extract_board_model(txt_path)
                     if not board_code:
                         self.signals.log.emit(
-                            f"Board code not found in {os.path.basename(dest_folder)}, skipping."
+                            f"Board code not found in {os.path.basename(target_folder)}, skipping."
                         )
-                        shutil.rmtree(dest_folder, ignore_errors=True)
+                        if self.settings.get("enable_vitrox_paste", True):
+                            self.signals.log.emit(
+                                f"[ViTrox Automation] Board code missing. Auto-pasting barcode to ViTrox..."
+                            )
+                            self.trigger_vitrox_auto_paste(target_folder or folder)
                         with self.lock:
                             self.processed_folders.add(folder)
                         continue
 
                     model_filename = f"{board_code}.pt"
-                    model_path = os.path.join(self.WEIGHTS_DIR, model_filename)
+
+                    # --- SYNC / LOCAL CACHE MODEL INTEGRATION ---
+                    if getattr(self, "SYNC_ENABLED", False) and getattr(self, "SYNC_CACHE_WEIGHTS", False):
+                        # If switching models, clean up previous cached model from local before importing next model
+                        if self.current_cached_model and self.current_cached_model != model_filename:
+                            cleanup_mode = getattr(self, "SYNC_CLEANUP_MODE", "")
+                            if "Next Model" in cleanup_mode or "Switching" in cleanup_mode:
+                                self.signals.log.emit(
+                                    f"SYNC Switching model: cleaning previous model {self.current_cached_model} from local cache before importing {model_filename}..."
+                                )
+                                self.cleanup_cached_model(self.current_cached_model)
+
+                        model_path, model_found = self.import_model_to_cache(model_filename)
+                    else:
+                        model_path = os.path.join(self.WEIGHTS_DIR, model_filename)
+                        model_found = os.path.isfile(model_path)
 
                     behavior = self.settings["model_missing_behavior"]
 
-                    if not os.path.isfile(model_path):
+                    if not model_found:
                         self.signals.log.emit(f"[WARN] Missing model: {model_filename}")
 
                         if behavior == 0:  # Popup Error
@@ -1987,8 +2727,13 @@ class DefectDetectionUI(QMainWindow):
                                 f"Skipping {model_filename} (Skip & Log Only Mode)"
                             )
 
-                        # Clean up and skip
-                        shutil.rmtree(dest_folder, ignore_errors=True)
+                        # Auto-paste barcode to ViTrox even when model is not learned/untrained
+                        if self.settings.get("enable_vitrox_paste", True):
+                            self.signals.log.emit(
+                                f"[ViTrox Automation] Model {model_filename} not learned. Auto-pasting barcode to ViTrox..."
+                            )
+                            self.trigger_vitrox_auto_paste(target_folder or folder)
+
                         with self.lock:
                             self.processed_folders.add(folder)
                         continue
@@ -2011,7 +2756,7 @@ class DefectDetectionUI(QMainWindow):
                     self.current_model_name = model_filename
 
                     self.signals.log.emit(
-                        f"Loading model {model_filename} for folder {os.path.basename(folder)}"
+                        f"Loading model {model_filename} for folder {os.path.basename(target_folder)}"
                     )
 
                     try:
@@ -2019,7 +2764,6 @@ class DefectDetectionUI(QMainWindow):
                         from ultralytics import YOLO
                     except Exception as e:
                         self.signals.log.emit(f"Failed to import ultralytics: {e}")
-                        shutil.rmtree(dest_folder, ignore_errors=True)
                         with self.lock:
                             self.processed_folders.add(folder)
                         continue
@@ -2030,29 +2774,42 @@ class DefectDetectionUI(QMainWindow):
                         self.signals.log.emit(
                             f"Failed to load model {model_filename}: {e}"
                         )
-                        shutil.rmtree(dest_folder, ignore_errors=True)
                         with self.lock:
                             self.processed_folders.add(folder)
                         continue
 
                     try:
                         self.process_folder(
-                            dest_folder, board_code, model_filename, model
+                            target_folder, board_code, model_filename, model
                         )
                     except Exception as e:
                         self.signals.log.emit(
-                            f"Error while processing folder {os.path.basename(dest_folder)}: {e}"
+                            f"Error while processing folder {os.path.basename(target_folder)}: {e}"
                         )
-                    finally:
-                        try:
-                            shutil.rmtree(dest_folder, ignore_errors=True)
-                            self.signals.log.emit(
-                                f"Cleaned up working folder {os.path.basename(dest_folder)}"
+
+                    # --- POST-PROCESSING: PUSH ALL DATA TO SERVER & CLEAN CACHE ---
+                    if getattr(self, "SYNC_ENABLED", False):
+                        if getattr(self, "SYNC_PUSH_SERVER", False):
+                            self.push_data_to_server(
+                                original_folder=folder,
+                                target_folder=target_folder,
+                                board_code=board_code,
+                                model_filename=model_filename,
                             )
-                        except Exception as e:
-                            self.signals.log.emit(
-                                f"Failed to cleanup working folder {dest_folder}: {e}"
-                            )
+
+                        cleanup_mode = getattr(self, "SYNC_CLEANUP_MODE", "")
+                        if getattr(self, "SYNC_DELETE_MODEL", False) and "Folder" in cleanup_mode:
+                            del model
+                            import gc
+                            gc.collect()
+                            self.cleanup_cached_model(model_filename)
+
+                    # --- POST-PROCESSING: AUTO-PASTE BARCODE TO VITROX ---
+                    if self.settings.get("enable_vitrox_paste", True):
+                        self.trigger_vitrox_auto_paste(
+                            target_folder or folder,
+                            fallback_barcode=getattr(self, "last_processed_serial", None),
+                        )
 
                     with self.lock:
                         self.processed_folders.add(folder)
@@ -2072,11 +2829,20 @@ class DefectDetectionUI(QMainWindow):
         start_time = datetime.now()
         folder_start_time = datetime.now()
         machine_folder_name = os.path.basename(folder)
-        output_root = os.path.join(self.OUTPUT_STORAGE, machine_folder_name)
-        output_subdir = os.path.join(output_root, "AI_Output")
-        os.makedirs(output_subdir, exist_ok=True)
+        output_storage_base = (
+            getattr(self, "OUTPUT_STORAGE", "")
+            or r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Temporary Test result"
+        )
+        output_subdir = os.path.join(output_storage_base, machine_folder_name)
+        try:
+            os.makedirs(output_subdir, exist_ok=True)
+        except Exception as e:
+            self.signals.log.emit(
+                f"[WARN] Failed to create output directory {output_subdir}: {e}"
+            )
 
-        self.signals.log.emit(f"📁 Processing folder: {machine_folder_name}")
+        self.signals.log.emit(f"Processing folder: {machine_folder_name}")
+        self.signals.log.emit(f"Storage destination: {output_subdir}")
 
         serial_map = self.extract_barcode_from_json(folder)
 
@@ -2124,7 +2890,6 @@ class DefectDetectionUI(QMainWindow):
         classification_results = []
         processed_image_details = []
         falsecall_count = truecall_count = total_unknown = total_images = 0
-        failed_image_details_for_tar = []
         all_image_info = []
         all_image_times = []
         final_result = "PASS"  # Default result
@@ -2221,8 +2986,6 @@ class DefectDetectionUI(QMainWindow):
 
             end_time = datetime.now()
 
-        txt_summary_path = os.path.join(output_root, "AI_Validation.txt")
-
         for serial_number, image_files_in_group in serial_groups.items():
             if not self.running:
                 self.signals.log.emit("Stop requested, aborting current folder...")
@@ -2232,6 +2995,10 @@ class DefectDetectionUI(QMainWindow):
                 self.signals.log.emit(
                     f"No actual images to process for serial {serial_number}. Marking as PASS."
                 )
+                if self.settings.get("enable_vitrox_paste", True):
+                    self.signals.log.emit(
+                        f"[ViTrox Automation] No images in folder (perfect board). Will paste barcode {serial_number} to ViTrox."
+                    )
                 classification_results = ["PASS"]
                 final_result = "PASS"
                 total_images = 0
@@ -2242,7 +3009,6 @@ class DefectDetectionUI(QMainWindow):
 
                 end_time = datetime.now()
                 processed_image_details = []
-                failed_image_details_for_tar = []
                 all_image_info = []
 
                 total_folder_time = (datetime.now() - folder_start_time).total_seconds()
@@ -2255,10 +3021,10 @@ class DefectDetectionUI(QMainWindow):
             else:
                 # reset
                 falsecall_count = truecall_count = total_unknown = total_images = 0
-                failed_image_details_for_tar = []
                 all_image_info = []
                 all_image_times = []
                 classification_results = []  # Clear for actual image
+                passed_refdes = set()
 
                 rep_dict = self.read_rep_file(folder)
                 self.signals.log.emit(
@@ -2299,15 +3065,20 @@ class DefectDetectionUI(QMainWindow):
                         standardized_comment_from_rep = (
                             rep_dict.get(refdes, "") if refdes else ""
                         )
+                        if refdes and not standardized_comment_from_rep:
+                            for k, v in rep_dict.items():
+                                if k == refdes or k.startswith(f"{refdes}-") or k.startswith(f"{refdes}_") or refdes.startswith(f"{k}-") or refdes.startswith(f"{k}_"):
+                                    standardized_comment_from_rep = v
+                                    break
 
                         if refdes:
                             if standardized_comment_from_rep:
                                 self.signals.log.emit(
-                                    f"  🔍 Found defect in REP for {refdes}: {standardized_comment_from_rep}"
+                                    f"Found defect in REP for {refdes}: {standardized_comment_from_rep}"
                                 )
                             else:
                                 self.signals.log.emit(
-                                    f"  ℹ️ No defect found in REP for {refdes}"
+                                    f"No defect found in REP for {refdes}"
                                 )
 
                         # --- 3D Defect Failure Override ---
@@ -2321,31 +3092,74 @@ class DefectDetectionUI(QMainWindow):
                             "TOMBSTONED",
                         ]
                         if standardized_comment_from_rep.upper() in defect_3d_list:
-                            # Override the AI's class_name to force a FAIL in the TAR file!
+                            # Override the AI's class_name to force a FAIL!
                             class_name = "truecall"
                             self.signals.log.emit(
-                                f"  ⚠️ [FORCE FAIL] Critical 3D Defect matched: {standardized_comment_from_rep.upper()}"
+                                f"[FORCE FAIL] Critical 3D Defect matched: {standardized_comment_from_rep.upper()}"
                             )
                         # ----------------------------------
 
-                        actual_defect_comment_for_tar = ""
+                        actual_defect_comment = ""
                         class_name_for_filename_suffix = class_name
 
                         if class_name.lower() in ["unknown", "truecall"]:
                             if standardized_comment_from_rep:
-                                actual_defect_comment_for_tar = (
+                                actual_defect_comment = (
                                     standardized_comment_from_rep
                                 )
                                 class_name_for_filename_suffix = f"{class_name}_{standardized_comment_from_rep.replace(' ', '')}"
                             else:
-                                actual_defect_comment_for_tar = (
-                                    ""  # truecall -> Truecall
-                                )
+                                actual_defect_comment = ""
                                 class_name_for_filename_suffix = class_name
+
+                        new_filename = f"{os.path.splitext(img_file)[0]}_{class_name_for_filename_suffix}.png"
+
+                        # Copy/save classified image into machine output folder under OUTPUT_STORAGE (Temporary Test result)
+                        if output_subdir:
+                            try:
+                                dest_classified_path = os.path.join(
+                                    output_subdir, new_filename
+                                )
+                                saved = False
+                                try:
+                                    from PIL import Image
+
+                                    with Image.open(img_path) as im:
+                                        im.save(dest_classified_path)
+                                    saved = True
+                                except Exception:
+                                    pass
+
+                                if not saved:
+                                    try:
+                                        from PyQt5.QtGui import QImage
+
+                                        qimg = QImage(img_path)
+                                        if not qimg.isNull():
+                                            qimg.save(dest_classified_path)
+                                            saved = True
+                                    except Exception:
+                                        pass
+
+                                if not saved:
+                                    shutil.copy2(img_path, dest_classified_path)
+                                self.signals.log.emit(
+                                    f"Saved classified image to {dest_classified_path}"
+                                )
+                            except Exception as e:
+                                self.signals.log.emit(
+                                    f"[WARN] Failed to save classified image {new_filename} to {output_subdir}: {e}"
+                                )
 
                         if class_name.lower() == "falsecall":
                             result_status = "PASS"
                             falsecall_count += 1
+                            if refdes:
+                                passed_refdes.add(refdes.lower())
+                            # Automatically delete the PASS image and companion/follower images or .pgm files with matching refdes
+                            self.delete_pass_component_files(
+                                folder, img_path, refdes
+                            )
                         else:
                             result_status = "FAIL"
                             if class_name.lower() == "unknown":
@@ -2356,8 +3170,8 @@ class DefectDetectionUI(QMainWindow):
 
                             if refdes:
                                 defect_desc = (
-                                    actual_defect_comment_for_tar
-                                    if actual_defect_comment_for_tar
+                                    actual_defect_comment
+                                    if actual_defect_comment
                                     else class_name.upper()
                                 )
                                 defect_entry = (
@@ -2367,25 +3181,10 @@ class DefectDetectionUI(QMainWindow):
                                 )
                                 self.detected_defects.append(defect_entry)
                                 self.signals.log.emit(
-                                    f"  📌 Defect Added: {serial_number} (RefDes: {refdes.upper()}) - {defect_desc}"
+                                    f"Defect Added: {serial_number} (RefDes: {refdes.upper()}) - {defect_desc}"
                                 )
 
-                            failed_image_details_for_tar.append(
-                                {
-                                    "refdes": refdes,
-                                    "yolo_class_name": class_name,
-                                    "actual_defect_comment_for_tar": actual_defect_comment_for_tar,
-                                    "start_time": img_process_start_time,
-                                    "end_time": datetime.now(),
-                                }
-                            )
-
                         classification_results.append(result_status)
-
-                        # Save image with appropriate suffix
-                        new_filename = f"{os.path.splitext(img_file)[0]}_{class_name_for_filename_suffix}.png"
-                        output_path = os.path.join(output_subdir, new_filename)
-                        Image.open(img_path).save(output_path)
 
                         board_num = serial_map[img_file].get("board_number", "N/A")
                         self.signals.log.emit(
@@ -2399,7 +3198,7 @@ class DefectDetectionUI(QMainWindow):
                                 img_file,
                                 class_name,
                                 new_filename,
-                                actual_defect_comment_for_tar,
+                                actual_defect_comment,
                             )
                         )
 
@@ -2440,6 +3239,9 @@ class DefectDetectionUI(QMainWindow):
 
                         self.signals.log.emit(traceback.format_exc())
 
+                # Post-classification cleanup on machine folder for PASS components
+                self.post_classify_cleanup(folder, passed_refdes)
+
                 end_time = datetime.now()
                 final_result = (
                     "PASS"
@@ -2476,35 +3278,10 @@ class DefectDetectionUI(QMainWindow):
                     f"Processed board {board_code} with final result: {final_result}"
                 )
 
-                if self.settings["enable_json_process_txt"]:
-                    self.create_process_result_file(
-                        serial_number, final_result, start_time
-                    )
-
-                if self.settings["enable_ai_validation"]:
-                    entry = (
-                        f"--- Serial: {serial_number} ---\n"
-                        f"Board Folder: {machine_folder_name}\n"
-                        f"ModelUsed: {model_filename}\n"
-                        f"StartTime: {start_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                        f"EndTime: {end_time.strftime('%Y-%m-%d %H:%M:%S')}\n"
-                        f"Result: {final_result}\n"
-                        f"Total Images Classified: {total_images}\n"
-                        f"Unknown Detected: {total_unknown}\n\n"
-                    )
-                    with open(txt_summary_path, "a") as txt_file:
-                        txt_file.write(entry)
-
             if self.settings["enable_summary_ini"]:
                 try:
                     summary_ini, file_name = self.get_active_summary_path()
-                    summary_config = configparser.ConfigParser()
-                    summary_config.optionxform = str
-                    if os.path.exists(summary_ini):
-                        summary_config.read(summary_ini)
-
-                    if "Data" not in summary_config:
-                        summary_config["Data"] = {}
+                    summary_config = self.read_summary_config_safe(summary_ini)
 
                     time_taken = (end_time - start_time).total_seconds()
 
@@ -2518,22 +3295,22 @@ class DefectDetectionUI(QMainWindow):
                             original_img_file,
                             yolo_class_name,
                             _,
-                            defect_comment_for_tar,
+                            defect_comment,
                         ) in processed_image_details:
                             base_name_img = os.path.splitext(original_img_file)[0]
                             if yolo_class_name.lower() == "falsecall":
                                 all_image_info.append(f"{base_name_img}_falsecall")
                             elif yolo_class_name.lower() == "truecall":
-                                if defect_comment_for_tar:
+                                if defect_comment:
                                     all_image_info.append(
-                                        f"{base_name_img}_truecall_{defect_comment_for_tar.replace(' ', '')}"
+                                        f"{base_name_img}_truecall_{defect_comment.replace(' ', '')}"
                                     )
                                 else:
                                     all_image_info.append(f"{base_name_img}_truecall")
                             elif yolo_class_name.lower() == "unknown":
-                                if defect_comment_for_tar:
+                                if defect_comment:
                                     all_image_info.append(
-                                        f"{base_name_img}_unknown_{defect_comment_for_tar.replace(' ', '')}"
+                                        f"{base_name_img}_unknown_{defect_comment.replace(' ', '')}"
                                     )
                                 else:
                                     all_image_info.append(f"{base_name_img}_unknown")
@@ -2551,11 +3328,19 @@ class DefectDetectionUI(QMainWindow):
                     )
 
                     summary_key = f"{machine_folder_name}|{serial_number}"
-                    summary_config["Data"][summary_key] = summary_line
 
                     os.makedirs(self.SUMMARY_OUTPUT_DIR, exist_ok=True)
-                    with open(summary_ini, "w") as configfile:
-                        summary_config.write(configfile)
+                    if not os.path.exists(summary_ini):
+                        with open(summary_ini, "w", encoding="utf-8") as f:
+                            f.write("[Data]\n")
+                            f.write(f"{summary_key} = {summary_line}\n")
+                    elif summary_key in summary_config["Data"]:
+                        summary_config["Data"][summary_key] = summary_line
+                        with open(summary_ini, "w", encoding="utf-8") as configfile:
+                            summary_config.write(configfile)
+                    else:
+                        with open(summary_ini, "a", encoding="utf-8") as configfile:
+                            configfile.write(f"{summary_key} = {summary_line}\n")
 
                     self.signals.log.emit(
                         f"Summary updated in {file_name} for {summary_key}"
@@ -2566,110 +3351,23 @@ class DefectDetectionUI(QMainWindow):
                         f"Failed to update summary.ini for {serial_number}: {e}"
                     )
 
-                if self.settings["enable_tar_creation"]:
-                    try:
-                        import io
+            # Write yoloAI.json directly in the machine folder to mark it as processed
+            self.write_yolo_ai_json(
+                folder=folder,
+                board_code=board_code,
+                model_filename=model_filename,
+                serial_number=serial_number,
+                final_result=final_result,
+                start_time=start_time,
+                end_time=end_time,
+                total_images=total_images,
+                falsecall_count=falsecall_count,
+                truecall_count=truecall_count,
+                total_unknown=total_unknown,
+                processed_image_details=processed_image_details,
+            )
 
-                        os.makedirs(self.LOGMES_DIR, exist_ok=True)
-
-                        customer_name, division_name = self.get_customer_info(
-                            board_code
-                        )
-                        pc_name = socket.gethostname()
-                        result_short = "P" if final_result == "PASS" else "F"
-
-                        suffix_flag = "X"
-                        if "-" in board_code:
-                            last_part = board_code.split("-")[-1].strip()
-                            if last_part.upper() in ["T", "B"]:
-                                suffix_flag = last_part.upper()
-
-                        tar_inner_name = f"{pc_name}_{serial_number}_{final_result}"
-                        tar_filename = f"{tar_inner_name}.tar"
-                        tar_path = os.path.join(self.LOGMES_DIR, tar_filename)
-
-                        info_lines = [
-                            f"S{serial_number}",
-                            f"C{customer_name}",
-                            f"I{division_name}",
-                            f"N{pc_name}{suffix_flag}",
-                            "PAOIAUTO ",
-                            f"n{board_code}",
-                            f"T{result_short}",
-                            "OAIYOLO ",
-                            "p6 ",
-                            f"[{start_time.strftime('%Y-%m-%d %H:%M:%S')}",
-                            f"]{end_time.strftime('%Y-%m-%d %H:%M:%S')}",
-                        ]
-                        info_content = "\n".join(info_lines) + ""
-
-                        if truecall_count > 0 or total_unknown > 0:
-                            self.signals.log.emit(
-                                f"Adding {len(failed_image_details_for_tar)} defect entries to TAR"
-                            )
-
-                            for idx, item in enumerate(
-                                failed_image_details_for_tar, start=1
-                            ):
-                                refdes = item.get("refdes", "N/A")
-                                yolo_class = item.get("yolo_class_name", "")
-                                defect_comment_for_tar_line = item.get(
-                                    "actual_defect_comment_for_tar", ""
-                                )
-
-                                if not defect_comment_for_tar_line:
-                                    defect_comment_for_tar_line = yolo_class.upper()
-
-                                start_t = item.get("start_time")
-                                end_t = item.get("end_time")
-                                start_t_str = (
-                                    start_t.strftime("%Y-%m-%d %H:%M:%S")
-                                    if isinstance(start_t, datetime)
-                                    else ""
-                                )
-                                end_t_str = (
-                                    end_t.strftime("%Y-%m-%d %H:%M:%S")
-                                    if isinstance(end_t, datetime)
-                                    else ""
-                                )
-
-                                info_content += (
-                                    f"\nF{refdes}"
-                                    f"\n>{refdes} {defect_comment_for_tar_line}"
-                                    f"\n~"
-                                    f"\nA{defect_comment_for_tar_line}"
-                                    f"\nc{refdes}"
-                                    f"\nzC"
-                                    f"\n){start_t_str}"
-                                    f"\n({end_t_str}"
-                                    f"\nAOI_YOLO"
-                                    f"\n~"
-                                )
-
-                                self.signals.log.emit(
-                                    f"  TAR entry {idx}: {refdes} - {yolo_class} - {defect_comment_for_tar_line}"
-                                )
-
-                        info_bytes = info_content.encode("utf-8")
-
-                        with tarfile.open(
-                            tar_path, "w", format=tarfile.GNU_FORMAT
-                        ) as tar:
-                            tarinfo = tarfile.TarInfo(tar_inner_name)
-                            tarinfo.size = len(info_bytes)
-                            try:
-                                tarinfo.mtime = int(end_time.timestamp())
-                            except Exception:
-                                pass
-                            tar.addfile(tarinfo, io.BytesIO(info_bytes))
-
-                        self.signals.log.emit(f"[OK] TAR created: {tar_path} ")
-
-                    except Exception as e:
-                        self.signals.log.emit(
-                            f"[WARN] TAR creation failed for {serial_number}: {e}"
-                        )
-
+            self.last_processed_serial = serial_number
             self.signals.stats.emit(
                 {
                     "total_processed": self.stats["total_processed"] + 1,
@@ -2684,6 +3382,78 @@ class DefectDetectionUI(QMainWindow):
                     "time_per_folder": f"{total_folder_time:.2f}",
                     "update_yield": True,  # Flag to trigger yield update
                 }
+            )
+
+    def trigger_vitrox_auto_paste(self, folder, fallback_barcode=None):
+        """
+        After folder processing settles, automatically extracts the barcode
+        and pastes it into the ViTrox Verification Tool Solution window.
+        """
+        if not self.settings.get("enable_vitrox_paste", True):
+            return
+
+        try:
+            from vitrox_automation import ViTroxAutomation, extract_folder_barcodes
+
+            barcodes = extract_folder_barcodes(folder)
+
+            if fallback_barcode:
+                fb = str(fallback_barcode).strip()
+                if fb and not barcodes.get("primary_barcode"):
+                    barcodes["primary_barcode"] = fb
+                if fb and not barcodes.get("panel_barcode"):
+                    barcodes["panel_barcode"] = fb
+
+            # Fallback to last processed serial if needed
+            if not barcodes.get("primary_barcode") and hasattr(self, "last_processed_serial"):
+                barcodes["primary_barcode"] = self.last_processed_serial
+                if not barcodes.get("panel_barcode"):
+                    barcodes["panel_barcode"] = self.last_processed_serial
+
+            # Fallback to extract_barcode_from_json
+            if not barcodes.get("primary_barcode"):
+                json_serials = self.extract_barcode_from_json(folder)
+                if json_serials:
+                    first_bc = list(json_serials.values())[0].get("barcode", "")
+                    if first_bc:
+                        barcodes["primary_barcode"] = first_bc
+                        if not barcodes.get("panel_barcode"):
+                            barcodes["panel_barcode"] = first_bc
+
+            # If still no barcode found, request input from user so paste can proceed
+            if not barcodes.get("primary_barcode"):
+                folder_name = os.path.basename(folder)
+                self.signals.log.emit(
+                    f"[ViTrox Automation] No barcode found in {folder_name}. Requesting user input..."
+                )
+                self.barcode_event.clear()
+                self.signals.request_barcode.emit(
+                    folder_name,
+                    f"No barcode detected for folder:\n{folder_name}\n\n"
+                    f"Please scan or manually enter the barcode to paste into ViTrox:",
+                )
+                if self.barcode_event.wait(timeout=300):
+                    user_barcode, ok = self.barcode_result
+                    if ok and user_barcode:
+                        user_bc = user_barcode.strip()
+                        barcodes["primary_barcode"] = user_bc
+                        if not barcodes.get("panel_barcode"):
+                            barcodes["panel_barcode"] = user_bc
+
+            paster = ViTroxAutomation(
+                window_title=self.settings.get(
+                    "vitrox_window_title", "ViTrox Verification Tool Solution"
+                ),
+                barcode_mode=self.settings.get("vitrox_barcode_mode", "Auto"),
+                press_enter=self.settings.get("vitrox_press_enter", True),
+                click_ok=self.settings.get("vitrox_click_ok", False),
+                bring_to_front=self.settings.get("vitrox_bring_to_front", True),
+                log_callback=self.signals.log.emit,
+            )
+            paster.paste_barcode_async(barcodes)
+        except Exception as e:
+            self.signals.log.emit(
+                f"[ViTrox Automation] Error initiating auto-paste: {e}"
             )
 
     @pyqtSlot(str)
@@ -2890,6 +3660,8 @@ class DefectDetectionUI(QMainWindow):
         self.stats["time_per_folder"] = "0.00"
         self.model_stats.clear()
         self.processed_models.clear()
+        with self.lock:
+            self.processed_folders.clear()
 
         self.process_table.setRowCount(0)
         self.model_history_list.clear()
@@ -3008,6 +3780,7 @@ class DefectDetectionUI(QMainWindow):
             QLabel#cardValueLabel { color: #f8fafc; }
             QLabel#accentValueLabel { color: #38bdf8; }
             QFrame#innerSep { background-color: #1e293b; }
+            QCheckBox#dryRunCheckBox { color: #38bdf8; font-weight: bold; }
             
             /* Log and History widgets */
             QTextEdit#logTextEdit, QListWidget#historyList {

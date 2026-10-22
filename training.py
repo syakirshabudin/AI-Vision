@@ -6,12 +6,16 @@ import datetime
 import threading
 import concurrent.futures
 import warnings
+import gc
+import stat
+import time
+import csv
+import xml.etree.ElementTree as ET
+from xml.dom import minidom
 from pathlib import Path
 import yaml
 import configparser
 
-# IMPORTANT: torch MUST be imported before PyQt5 on Windows to prevent
-# WinError 1114 DLL initialization conflict with c10.dll / OpenMP runtime
 import torch
 
 # pyrefly: ignore [missing-import]
@@ -52,6 +56,9 @@ from ultralytics import YOLO
 
 # ── Network Path Constants ─────────────────────────────────────────────────
 WEIGHTS_DIR = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\weights"
+TRAINING_METRICS_DIR = (
+    r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Training Metrics"
+)
 PROJECT_LEARNING_PATHS = [
     r"\\mypenm0vdspc01\vdspc_image\Project Learning",
     r"\\mypenm0vdspc01\vdspc_image\Project learning2",
@@ -64,6 +71,106 @@ GOOD_TEMPLATE = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Good Template 
 FC_FOLDER = "False Call"
 TC_FOLDER = "True Call"
 IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")
+
+
+def convert_results_csv_to_xml(
+    csv_path: str, xml_path: str, model_name: str = ""
+) -> bool:
+    """Parses YOLO training results.csv and writes a formatted, comprehensive XML document."""
+    if not os.path.exists(csv_path):
+        return False
+
+    try:
+        root = ET.Element("training_report")
+
+        # Metadata
+        meta = ET.SubElement(root, "metadata")
+        ET.SubElement(meta, "model_name").text = str(model_name)
+        ET.SubElement(meta, "generated_at").text = datetime.datetime.now().strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        ET.SubElement(meta, "source_file").text = os.path.basename(csv_path)
+
+        rows = []
+        with open(csv_path, mode="r", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            header = next(reader, None)
+            if not header:
+                return False
+            clean_headers = [h.strip() for h in header]
+            for r in reader:
+                if not r or not any(x.strip() for x in r):
+                    continue
+                row_dict = {
+                    clean_headers[i]: r[i].strip()
+                    for i in range(min(len(clean_headers), len(r)))
+                }
+                rows.append(row_dict)
+
+        if not rows:
+            return False
+
+        # Summary calculation
+        summary = ET.SubElement(root, "summary")
+        ET.SubElement(summary, "total_epochs").text = str(len(rows))
+
+        best_acc = -1.0
+        best_epoch = None
+        for r in rows:
+            for k in ["metrics/accuracy_top1", "accuracy_top1", "metrics/accuracy"]:
+                if k in r:
+                    try:
+                        acc_val = float(r[k])
+                        if acc_val > best_acc:
+                            best_acc = acc_val
+                            best_epoch = r.get("epoch", "")
+                    except ValueError:
+                        pass
+
+        if best_epoch is not None:
+            ET.SubElement(summary, "best_epoch").text = str(best_epoch)
+            ET.SubElement(summary, "best_accuracy_top1").text = f"{best_acc:.5f}"
+
+        last_row = rows[-1]
+        for key in [
+            "train/loss",
+            "val/loss",
+            "metrics/accuracy_top1",
+            "metrics/accuracy_top5",
+        ]:
+            if key in last_row:
+                clean_tag = key.replace("/", "_").replace(" ", "_")
+                ET.SubElement(summary, f"final_{clean_tag}").text = str(last_row[key])
+
+        # Detailed epochs
+        epochs_elem = ET.SubElement(root, "epochs")
+        for r in rows:
+            ep_num = r.get("epoch", "")
+            ep_elem = ET.SubElement(epochs_elem, "epoch", attrib={"number": ep_num})
+            for col_name, val in r.items():
+                if col_name == "epoch":
+                    continue
+                tag_name = (
+                    col_name.replace("/", "_")
+                    .replace(" ", "_")
+                    .replace("%", "pct")
+                    .replace("-", "_")
+                )
+                if tag_name and not tag_name[0].isalpha():
+                    tag_name = f"metric_{tag_name}"
+                sub = ET.SubElement(ep_elem, tag_name)
+                sub.text = str(val)
+
+        raw_xml = ET.tostring(root, encoding="utf-8")
+        parsed = minidom.parseString(raw_xml)
+        pretty_xml = parsed.toprettyxml(indent="  ", encoding="utf-8")
+
+        os.makedirs(os.path.dirname(os.path.abspath(xml_path)), exist_ok=True)
+        with open(xml_path, "wb") as f:
+            f.write(pretty_xml)
+        return True
+    except Exception:
+        return False
 
 
 def _normalize(name: str) -> str:
@@ -103,12 +210,16 @@ def count_images(folder: str) -> int:
 def find_good_template_folder(model_name: str) -> str:
     if not os.path.exists(GOOD_TEMPLATE):
         return ""
+    direct = find_model_folder(GOOD_TEMPLATE, model_name)
+    if direct:
+        return direct
     try:
         for machine_dir in os.listdir(GOOD_TEMPLATE):
             machine_path = os.path.join(GOOD_TEMPLATE, machine_dir)
-            matched = find_model_folder(machine_path, model_name)
-            if matched:
-                return matched
+            if os.path.isdir(machine_path):
+                matched = find_model_folder(machine_path, model_name)
+                if matched:
+                    return matched
     except Exception:
         pass
     return ""
@@ -248,6 +359,37 @@ class PyQtEpochCallback:
         self.signal.safe_progress(epoch, self.total_epochs, float(progress))
 
 
+def safe_rmtree(path, retries=5, delay=0.5):
+    """Safely remove a directory tree on Windows, handling OneDrive sync locks and read-only files."""
+    if not path or not os.path.exists(path):
+        return
+
+    def _handle_remove_readonly(func, p, exc_info):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except Exception:
+            pass
+
+    gc.collect()
+    for attempt in range(retries):
+        try:
+            shutil.rmtree(path, onerror=_handle_remove_readonly)
+            return
+        except (PermissionError, OSError):
+            gc.collect()
+            time.sleep(delay)
+        except Exception:
+            break
+
+    # Fallback to ignore errors so lingering locks never crash the training thread
+    try:
+        if os.path.exists(path):
+            shutil.rmtree(path, ignore_errors=True)
+    except Exception:
+        pass
+
+
 class TrainingWorker(threading.Thread):
     def __init__(self, config, signal):
         super().__init__()
@@ -269,6 +411,15 @@ class TrainingWorker(threading.Thread):
             "local_weights_dir", os.path.join(os.getcwd(), "weights")
         )
         self.network_weights_dir = config.get("network_weights_dir")
+        self.enable_dataset_backup = config.get("enable_dataset_backup", True)
+        self.training_archive_dir = config.get(
+            "training_archive_dir",
+            r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Training Archives",
+        )
+        self.training_metrics_dir = config.get(
+            "training_metrics_dir",
+            TRAINING_METRICS_DIR,
+        )
 
     def log(self, msg):
         self.signal.safe_log(msg)
@@ -278,8 +429,7 @@ class TrainingWorker(threading.Thread):
 
     def run(self):
         try:
-            if os.path.exists(self.dataset_path):
-                shutil.rmtree(self.dataset_path, ignore_errors=True)
+            safe_rmtree(self.dataset_path)
             os.makedirs(self.dataset_path, exist_ok=True)
 
             # Phase 1: Import
@@ -356,6 +506,9 @@ class TrainingWorker(threading.Thread):
                     "⚠️ best.pt not found after training. Model may not have been saved."
                 )
 
+            # Export training metrics (confusion matrix images, results.png, results.csv, results.xml)
+            self.export_training_metrics(runs_project, best_model_src)
+
             self.signal.safe_progress(0, 100, 100.0)
             self.signal.safe_finished(True, self.model_name)
         except BaseException as e:
@@ -369,11 +522,104 @@ class TrainingWorker(threading.Thread):
             )
             self.signal.finished.emit(False, str(e))
         finally:
-            if os.path.exists(self.dataset_path):
+            # Force cleanup of model references to release cached PyTorch/PIL image handles
+            try:
+                del model
+            except Exception:
+                pass
+            gc.collect()
+
+            # Archive dataset to zip on network before cleanup
+            if getattr(self, "enable_dataset_backup", True):
                 try:
-                    shutil.rmtree(self.dataset_path, ignore_errors=True)
-                except Exception as ex:
-                    self.log(f"⚠️ Notice: Cleanup of temporary dataset dir encountered: {ex}")
+                    self.archive_dataset_to_network()
+                except Exception as arc_err:
+                    self.log(f"⚠️ Dataset archiving error: {arc_err}")
+
+            safe_rmtree(self.dataset_path)
+
+    def archive_dataset_to_network(self):
+        """Compresses dataset folder to .zip and transfers to network backup path."""
+        if not self.dataset_path or not os.path.exists(self.dataset_path):
+            return
+
+        # Check if there are any files to archive
+        has_files = any(files for _, _, files in os.walk(self.dataset_path))
+        if not has_files:
+            return
+
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        archive_name = f"{self.model_name}_dataset_{timestamp}"
+        temp_zip_dir = os.path.join(os.getcwd(), "runs", "archives")
+        os.makedirs(temp_zip_dir, exist_ok=True)
+        local_zip_base = os.path.join(temp_zip_dir, archive_name)
+
+        try:
+            self.log(f"📦 Archiving dataset: Compressing to {archive_name}.zip...")
+
+            # Copy training metrics from YOLO runs if available
+            try:
+                runs_train = Path(os.getcwd()) / "runs" / "train"
+                if runs_train.exists():
+                    candidates = [
+                        p
+                        for p in runs_train.glob(f"{self.model_name}*")
+                        if p.is_dir()
+                    ]
+                    if candidates:
+                        latest_run = max(candidates, key=lambda p: p.stat().st_mtime)
+                        metrics_dir = os.path.join(self.dataset_path, "metrics")
+                        for m_file in [
+                            "results.png",
+                            "results.csv",
+                            "results.xml",
+                            "confusion_matrix.png",
+                            "confusion_matrix_normalized.png",
+                            "args.yaml",
+                        ]:
+                            m_path = latest_run / m_file
+                            if m_path.exists():
+                                os.makedirs(metrics_dir, exist_ok=True)
+                                shutil.copy2(m_path, os.path.join(metrics_dir, m_file))
+            except Exception:
+                pass
+
+            created_zip = shutil.make_archive(
+                base_name=local_zip_base,
+                format="zip",
+                root_dir=self.dataset_path,
+            )
+
+            zip_size_mb = os.path.getsize(created_zip) / (1024 * 1024)
+            self.log(f"🗜️ Compressed successfully: {zip_size_mb:.2f} MB")
+
+            net_dir = (
+                self.training_archive_dir.strip()
+                if self.training_archive_dir
+                else ""
+            )
+            if not net_dir:
+                net_dir = (
+                    r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Training Archives"
+                )
+
+            try:
+                os.makedirs(net_dir, exist_ok=True)
+                dest_zip = os.path.join(net_dir, f"{archive_name}.zip")
+                self.log(f"🚀 Uploading zipped dataset to network: {dest_zip}")
+                shutil.copy2(created_zip, dest_zip)
+                self.log(f"✅ Dataset archive safely saved on network: {dest_zip}")
+
+                # Remove temporary local zip after successful upload
+                if os.path.exists(created_zip):
+                    os.remove(created_zip)
+            except Exception as net_ex:
+                self.log(
+                    f"⚠️ Network upload failed ({net_ex}). Local archive kept at: {created_zip}"
+                )
+
+        except Exception as e:
+            self.log(f"⚠️ Failed to create dataset archive: {e}")
 
     def _find_best_pt(self, runs_project: str) -> "Path | None":
         """Robustly find best.pt — handles YOLO's numbered duplicate dirs (e.g. model2, model3)."""
@@ -391,6 +637,113 @@ class TrainingWorker(threading.Thread):
             return None
         # Return the most recently modified best.pt
         return max(candidates, key=lambda p: p.stat().st_mtime)
+
+    def export_training_metrics(
+        self, runs_project: str, best_model_src: "Path | None" = None
+    ):
+        """
+        Exports training metrics (confusion matrix images, results.png, results.csv, results.xml, args.yaml)
+        to a local directory and the designated network metrics directory organized per model:
+        <metrics_dir>/<model_name>/
+        """
+        try:
+            # 1. Determine the latest YOLO run folder
+            run_dir = None
+            if best_model_src and best_model_src.exists():
+                # best.pt is at <run_dir>/weights/best.pt
+                run_dir = best_model_src.parent.parent
+            else:
+                runs_train = Path(runs_project)
+                if runs_train.exists():
+                    candidates = [
+                        p
+                        for p in runs_train.glob(f"{self.model_name}*")
+                        if p.is_dir()
+                    ]
+                    if candidates:
+                        run_dir = max(candidates, key=lambda p: p.stat().st_mtime)
+
+            if not run_dir or not run_dir.exists():
+                self.log("⚠️ Could not locate YOLO run folder to export metrics.")
+                return
+
+            self.log(f"📊 Gathering training metrics from run directory: {run_dir}")
+
+            # 2. Generate XML version of results.csv
+            csv_path = run_dir / "results.csv"
+            xml_path = run_dir / "results.xml"
+            if csv_path.exists():
+                try:
+                    if convert_results_csv_to_xml(
+                        str(csv_path), str(xml_path), self.model_name
+                    ):
+                        self.log(
+                            f"📄 Converted results.csv to XML format: {xml_path.name}"
+                        )
+                except Exception as xml_err:
+                    self.log(f"⚠️ XML conversion note: {xml_err}")
+
+            # Metric files to export
+            metric_filenames = [
+                "confusion_matrix.png",
+                "confusion_matrix_normalized.png",
+                "results.png",
+                "results.csv",
+                "results.xml",
+                "args.yaml",
+                "val_batch0_labels.jpg",
+                "val_batch0_pred.jpg",
+            ]
+
+            files_to_copy = []
+            for m_name in metric_filenames:
+                src_file = run_dir / m_name
+                if src_file.exists():
+                    files_to_copy.append(src_file)
+
+            if not files_to_copy:
+                self.log("⚠️ No metric files found in run directory to export.")
+                return
+
+            # 3. Always keep a local copy in runs/metrics/<model_name>/
+            local_metrics_dir = os.path.join(
+                os.getcwd(), "runs", "metrics", self.model_name
+            )
+            try:
+                os.makedirs(local_metrics_dir, exist_ok=True)
+                for src in files_to_copy:
+                    shutil.copy2(src, os.path.join(local_metrics_dir, src.name))
+                self.log(f"✅ Metrics saved locally: {local_metrics_dir}")
+            except Exception as loc_err:
+                self.log(f"⚠️ Local metrics save note: {loc_err}")
+
+            # 4. Save to Network organized folder: <metrics_dir>/<model_name>/
+            net_base = (
+                self.training_metrics_dir.strip()
+                if getattr(self, "training_metrics_dir", None)
+                else ""
+            )
+            if not net_base:
+                net_base = TRAINING_METRICS_DIR
+
+            net_target_dir = os.path.join(net_base, self.model_name)
+            try:
+                self.log(
+                    f"🚀 Saving training metrics & XML to network: {net_target_dir}"
+                )
+                os.makedirs(net_target_dir, exist_ok=True)
+                for src in files_to_copy:
+                    shutil.copy2(src, os.path.join(net_target_dir, src.name))
+                self.log(
+                    f"✅ Training metrics safely saved to network: {net_target_dir}"
+                )
+            except Exception as net_err:
+                self.log(
+                    f"⚠️ Network metrics save failed ({net_err}). Local copy preserved at: {local_metrics_dir}"
+                )
+
+        except Exception as e:
+            self.log(f"⚠️ Error exporting metrics: {e}")
 
     def import_network_data(self):
         model_name = self.config["model_name"]
@@ -461,23 +814,31 @@ class TrainingWorker(threading.Thread):
         good_template_source = None
         if "Auto-Scan" in template_base:
             base_dir = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Good Template Learning\GOOD_SAMPLE"
-            if os.path.exists(base_dir):
+            good_template_source = find_good_template_folder(model_name)
+            if not good_template_source and os.path.exists(base_dir):
                 try:
                     for machine_dir in os.listdir(base_dir):
                         machine_path = os.path.join(base_dir, machine_dir)
-                        matched = find_model_folder(machine_path, model_name)
-                        if matched:
-                            good_template_source = matched
-                            break
+                        if os.path.isdir(machine_path):
+                            matched = find_model_folder(machine_path, model_name)
+                            if matched:
+                                good_template_source = matched
+                                break
                 except Exception:
                     pass
         elif template_base and "truecall" not in template_base.lower():
-            # If template_base is already the model directory (e.g. from Auto-Train batch)
-            if (
-                os.path.isdir(os.path.join(template_base, FC_FOLDER))
-                or os.path.isdir(os.path.join(template_base, TC_FOLDER))
-                or _normalize(os.path.basename(template_base)) == _normalize(model_name)
-            ):
+            # Check if template_base IS ALREADY the specific model directory (e.g. from Auto-Train batch worker)
+            norm_base = _normalize(os.path.basename(os.path.normpath(template_base)))
+            norm_model = _normalize(model_name)
+            has_fc = any(
+                os.path.isdir(os.path.join(template_base, x))
+                for x in ["False Call", "falsecall", "FalseCall", "FC"]
+            )
+            has_tc = any(
+                os.path.isdir(os.path.join(template_base, x))
+                for x in ["True Call", "truecall", "TrueCall", "TC"]
+            )
+            if norm_base == norm_model or has_fc or has_tc:
                 good_template_source = template_base
             else:
                 good_template_source = find_model_folder(
@@ -485,11 +846,20 @@ class TrainingWorker(threading.Thread):
                 ) or os.path.join(template_base, model_name)
 
         if good_template_source and os.path.exists(good_template_source):
-            self.log(f"📁 Sourcing Good Images from: {good_template_source}")
             for cls_name in ["falsecall", "truecall"]:
-                src_folder = "False Call" if cls_name == "falsecall" else "True Call"
-                cls_path = os.path.join(good_template_source, src_folder)
-                if not os.path.isdir(cls_path):
+                candidate_names = (
+                    ["False Call", "falsecall", "FalseCall", "FC"]
+                    if cls_name == "falsecall"
+                    else ["True Call", "truecall", "TrueCall", "TC"]
+                )
+                cls_path = None
+                for c_name in candidate_names:
+                    p = os.path.join(good_template_source, c_name)
+                    if os.path.isdir(p):
+                        cls_path = p
+                        break
+
+                if not cls_path:
                     continue
 
                 target_dir = os.path.join(self.dataset_path, cls_name)
@@ -498,7 +868,7 @@ class TrainingWorker(threading.Thread):
                     if self._is_stopped:
                         break
                     for f in f_list:
-                        if f.lower().endswith((".jpg", ".png")):
+                        if f.lower().endswith(IMG_EXT):
                             new_name = (
                                 f"goodtpl_{os.path.basename(root).replace(' ','')}_{f}"
                             )
@@ -543,6 +913,8 @@ class TrainingWorker(threading.Thread):
         needed = len(fc_imgs) - len(tc_imgs)
         if needed <= 0:
             self.log("✅ Dataset is already balanced.")
+            # Still enforce strict cap in case truecall somehow exceeds falsecall
+            self._enforce_class_cap(fc_path, tc_path)
             return
 
         self.log(f"⚖️ Balancing: Adding {needed} images to 'truecall'...")
@@ -561,8 +933,11 @@ class TrainingWorker(threading.Thread):
 
         if not truecall_source:
             self.log(
-                "❌ External truecall template source not found. Balancing aborted."
+                "⚠️ External truecall template source not found. "
+                "Skipping template augmentation — applying strict 1:1 class cap instead."
             )
+            # Cap falsecall down to existing truecall count instead of aborting
+            self._enforce_class_cap(fc_path, tc_path)
             return
 
         ext_imgs = []
@@ -572,7 +947,11 @@ class TrainingWorker(threading.Thread):
                     ext_imgs.append(os.path.join(root, f))
 
         if not ext_imgs:
-            self.log("❌ No images found in truecall template source.")
+            self.log(
+                "⚠️ No images found in truecall template source. "
+                "Applying strict 1:1 class cap instead."
+            )
+            self._enforce_class_cap(fc_path, tc_path)
             return
 
         selected = random.sample(ext_imgs, min(needed, len(ext_imgs)))
@@ -581,6 +960,67 @@ class TrainingWorker(threading.Thread):
                 break
             dst = os.path.join(tc_path, f"tc_bal_{i}_{os.path.basename(img)}")
             shutil.copy2(img, dst)
+
+        # ── Strict 1:1 cap: trim falsecall if it still exceeds truecall ──────
+        # Template pool may be smaller than the deficit, leaving an imbalance.
+        self._enforce_class_cap(fc_path, tc_path)
+
+    def _enforce_class_cap(self, fc_path: str, tc_path: str):
+        """
+        Enforce a strict 1:1 ratio between falsecall and truecall classes.
+        Randomly removes images from whichever class has MORE files until
+        both classes contain exactly the same number of images.
+        This prevents the model from being biased toward the majority class.
+        """
+        fc_imgs = (
+            [f for f in os.listdir(fc_path) if f.lower().endswith(IMG_EXT)]
+            if os.path.exists(fc_path)
+            else []
+        )
+        tc_imgs = (
+            [f for f in os.listdir(tc_path) if f.lower().endswith(IMG_EXT)]
+            if os.path.exists(tc_path)
+            else []
+        )
+
+        n_fc = len(fc_imgs)
+        n_tc = len(tc_imgs)
+
+        if n_fc == n_tc:
+            self.log(
+                f"✅ Class cap: {n_fc} falsecall | {n_tc} truecall — already 1:1."
+            )
+            return
+
+        if n_fc > n_tc:
+            excess = n_fc - n_tc
+            to_remove = random.sample(fc_imgs, excess)
+            removed_from = fc_path
+            self.log(
+                f"✂️ Class cap: falsecall ({n_fc}) > truecall ({n_tc}). "
+                f"Removing {excess} random falsecall image(s) to enforce 1:1 ratio."
+            )
+        else:
+            excess = n_tc - n_fc
+            to_remove = random.sample(tc_imgs, excess)
+            removed_from = tc_path
+            self.log(
+                f"✂️ Class cap: truecall ({n_tc}) > falsecall ({n_fc}). "
+                f"Removing {excess} random truecall image(s) to enforce 1:1 ratio."
+            )
+
+        for f in to_remove:
+            if self._is_stopped:
+                break
+            try:
+                os.remove(os.path.join(removed_from, f))
+            except Exception as e:
+                self.log(f"⚠️ Could not remove '{f}': {e}")
+
+        final = min(n_fc, n_tc)
+        self.log(
+            f"✅ Class cap complete: {final} falsecall | {final} truecall (strict 1:1)."
+        )
 
     def split_dataset_logic(self):
         # 4. SPLIT DATASET (Train 70%, Val 20%, Test 10%)
@@ -596,7 +1036,7 @@ class TrainingWorker(threading.Thread):
             src = os.path.join(self.dataset_path, cls)
             if not os.path.exists(src):
                 continue
-            imgs = [f for f in os.listdir(src) if f.lower().endswith((".jpg", ".png"))]
+            imgs = [f for f in os.listdir(src) if f.lower().endswith(IMG_EXT)]
             if not imgs:
                 continue
 
@@ -607,28 +1047,17 @@ class TrainingWorker(threading.Thread):
             random.shuffle(imgs)
             n = len(imgs)
             if n == 1:
-                train_cnt = 1
-                val_cnt = 1
+                # Copy to train and move to val so both splits have at least 1 image for YOLO
+                dst_train = os.path.join(self.dataset_path, "train", cls, imgs[0])
+                dst_val = os.path.join(self.dataset_path, "val", cls, imgs[0])
+                shutil.copy2(os.path.join(src, imgs[0]), dst_train)
+                shutil.move(os.path.join(src, imgs[0]), dst_val)
             else:
                 train_cnt = max(1, int(n * 0.7))
                 val_cnt = max(1, int(n * 0.2))
 
-            tasks = []
-            for i, f in enumerate(imgs):
-                if n == 1:
-                    tasks.append(
-                        (
-                            os.path.join(src, f),
-                            os.path.join(self.dataset_path, "train", cls, f),
-                        )
-                    )
-                    tasks.append(
-                        (
-                            os.path.join(src, f),
-                            os.path.join(self.dataset_path, "val", cls, f),
-                        )
-                    )
-                else:
+                tasks = []
+                for i, f in enumerate(imgs):
                     if i < train_cnt:
                         sub = "train"
                     elif i < train_cnt + val_cnt:
@@ -642,8 +1071,22 @@ class TrainingWorker(threading.Thread):
                         )
                     )
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
-                list(ex.map(lambda x: shutil.copy2(x[0], x[1]), tasks))
+                with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+                    list(ex.map(lambda x: shutil.move(x[0], x[1]), tasks))
+
+            # Edge case: ensure val is not empty (required by YOLO-cls)
+            val_dir = os.path.join(self.dataset_path, "val", cls)
+            train_dir = os.path.join(self.dataset_path, "train", cls)
+            if os.path.exists(val_dir) and not os.listdir(val_dir) and os.path.exists(train_dir):
+                t_imgs = [f for f in os.listdir(train_dir) if f.lower().endswith(IMG_EXT)]
+                if t_imgs:
+                    shutil.copy2(
+                        os.path.join(train_dir, t_imgs[0]),
+                        os.path.join(val_dir, t_imgs[0]),
+                    )
+
+            # Clean up the original unsplit folder to save disk space
+            safe_rmtree(src)
 
         if valid_classes < 2:
             self.log(
@@ -973,17 +1416,28 @@ class TrainingUI(QMainWindow):
                 al_fc = count_images(os.path.join(model_dir, FC_FOLDER))
                 al_tc = count_images(os.path.join(model_dir, TC_FOLDER))
 
-        gt_base = (
-            GOOD_TEMPLATE
-            if "Auto-Scan" in self.template_combo.currentText()
-            else self.template_combo.currentText().strip()
-        )
         if "Auto-Scan" in self.template_combo.currentText():
             gt_dir = find_good_template_folder(model_name)
         else:
-            gt_dir = find_model_folder(gt_base, model_name)
-        gt_fc = count_images_recursive(os.path.join(gt_dir, FC_FOLDER)) if gt_dir else 0
-        gt_tc = count_images_recursive(os.path.join(gt_dir, TC_FOLDER)) if gt_dir else 0
+            gt_base = self.template_combo.currentText().strip()
+            if _normalize(os.path.basename(os.path.normpath(gt_base))) == _normalize(model_name):
+                gt_dir = gt_base
+            else:
+                gt_dir = find_model_folder(gt_base, model_name)
+
+        gt_fc = 0
+        gt_tc = 0
+        if gt_dir and os.path.exists(gt_dir):
+            for fc_candidate in ["False Call", "falsecall", "FalseCall", "FC"]:
+                p = os.path.join(gt_dir, fc_candidate)
+                if os.path.isdir(p):
+                    gt_fc = count_images_recursive(p)
+                    break
+            for tc_candidate in ["True Call", "truecall", "TrueCall", "TC"]:
+                p = os.path.join(gt_dir, tc_candidate)
+                if os.path.isdir(p):
+                    gt_tc = count_images_recursive(p)
+                    break
 
         total_fc = al_fc + gt_fc
         total_tc = al_tc + gt_tc
@@ -1249,7 +1703,7 @@ class TrainingUI(QMainWindow):
                 )
             )
             self.scan_thread.scan_error.connect(self.on_scan_error)
-            self.scan_thread.start()
+            self.scan_thread.start() 
 
         except Exception as e:
             import traceback
@@ -1319,6 +1773,19 @@ class TrainingUI(QMainWindow):
         )
         workers = config_parser.getint("ModelTraining", "workers", fallback=8)
         cache = config_parser.getboolean("ModelTraining", "cache_images", fallback=True)
+        enable_dataset_backup = config_parser.getboolean(
+            "ModelTraining", "enable_dataset_backup", fallback=True
+        )
+        training_archive_dir = config_parser.get(
+            "Paths",
+            "training_archive_dir",
+            fallback=r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Training Archives",
+        ).strip()
+        training_metrics_dir = config_parser.get(
+            "Paths",
+            "training_metrics_dir",
+            fallback=TRAINING_METRICS_DIR,
+        ).strip()
 
         base_config = {
             "network_source": "Auto-Scan All Paths (Recommended)",
@@ -1331,6 +1798,9 @@ class TrainingUI(QMainWindow):
             "cache": cache,
             "local_weights_dir": os.path.join(os.getcwd(), "weights"),
             "network_weights_dir": weights_dir,
+            "enable_dataset_backup": enable_dataset_backup,
+            "training_archive_dir": training_archive_dir,
+            "training_metrics_dir": training_metrics_dir,
         }
 
         self.start_btn.setEnabled(False)
@@ -1410,6 +1880,19 @@ class TrainingUI(QMainWindow):
             cache = config_parser.getboolean(
                 "ModelTraining", "cache_images", fallback=True
             )
+            enable_dataset_backup = config_parser.getboolean(
+                "ModelTraining", "enable_dataset_backup", fallback=True
+            )
+            training_archive_dir = config_parser.get(
+                "Paths",
+                "training_archive_dir",
+                fallback=r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Training Archives",
+            ).strip()
+            training_metrics_dir = config_parser.get(
+                "Paths",
+                "training_metrics_dir",
+                fallback=TRAINING_METRICS_DIR,
+            ).strip()
             cfg_net_dir = config_parser.get("Paths", "weights_dir", fallback="").strip()
             network_weights_dir = cfg_net_dir if cfg_net_dir else WEIGHTS_DIR
             local_weights_dir = os.path.join(os.getcwd(), "weights")
@@ -1428,6 +1911,9 @@ class TrainingUI(QMainWindow):
                 "cache": cache,
                 "local_weights_dir": local_weights_dir,
                 "network_weights_dir": network_weights_dir,
+                "enable_dataset_backup": enable_dataset_backup,
+                "training_archive_dir": training_archive_dir,
+                "training_metrics_dir": training_metrics_dir,
             }
             self.start_btn.setEnabled(False)
             if hasattr(self, "auto_train_btn"):

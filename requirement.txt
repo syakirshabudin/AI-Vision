@@ -63,6 +63,11 @@ pefile==2024.8.26
 altgraph==0.17.5
 pywin32-ctypes==0.2.3
 
+# --- External Windows GUI Automation (ViTrox Auto-Paste) ---
+pywinauto==0.6.9
+pywin32==312
+comtypes==1.4.17
+
 # --- Optional / Experimental 3D Scripts (Scripts/ folder) ---
 # Uncomment if using Scripts/training3D.py, Scripts/realtime3D.py, or Scripts/3Dtry.py:
 # tensorflow>=2.10.0

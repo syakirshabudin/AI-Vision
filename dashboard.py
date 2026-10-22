@@ -335,7 +335,7 @@ def authenticate_ldap(username, password):
 class LoginDialog(QDialog):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("AI Vision - Login")
+        self.setWindowTitle("AI Vision V3 - Login")
         self.resize(450, 300)
 
         layout = QVBoxLayout(self)
@@ -364,7 +364,7 @@ class LoginDialog(QDialog):
         self.form_layout = QFormLayout()
 
         self.username_input = QLineEdit()
-        self.username_input.setPlaceholderText("Jabil Username (e.g. 4113895)")
+        self.username_input.setPlaceholderText("Please insert NTID")
         self.form_layout.addRow("Username:", self.username_input)
 
         self.password_input = QLineEdit()
@@ -431,7 +431,7 @@ class LoginDialog(QDialog):
 class MainDashboard(QMainWindow):
     def __init__(self, username):
         super().__init__()
-        self.setWindowTitle("AI Vision - YOLOv8 Defect Detection")
+        self.setWindowTitle("AI Vision V3 - YOLOv8 Defect Detection")
         self.resize(1280, 850)
 
         icon_path = resource_path("logo.ico")
@@ -494,9 +494,7 @@ class MainDashboard(QMainWindow):
         # 1a. Left Header (White Background)
         self.left_header = QFrame()
         self.left_header.setObjectName("leftHeader")
-        self.left_header.setMinimumWidth(
-            300
-        )  # Minimum width to prevent title truncation
+        self.left_header.setMinimumWidth(300)  # Minimum width to prevent title truncation
         left_header_layout = QHBoxLayout(self.left_header)
         left_header_layout.setContentsMargins(15, 0, 15, 0)
         left_header_layout.setSpacing(10)
@@ -519,7 +517,7 @@ class MainDashboard(QMainWindow):
             )
         left_header_layout.addWidget(self.sme_logo)
 
-        self.branding_label = QLabel("AI Vision")
+        self.branding_label = QLabel("AI Vision V3")
         self.branding_label.setObjectName("headerBrandLabel")
         self.branding_label.setFont(QFont("Segoe UI", 12, QFont.Bold))
         left_header_layout.addWidget(self.branding_label)

@@ -1,4 +1,5 @@
 import os
+import shutil
 import configparser
 
 # pyrefly: ignore [missing-import]
@@ -41,6 +42,7 @@ else:
 class SettingsPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.parent_dashboard = parent
         self.config = configparser.ConfigParser()
         self.config.read(CONFIG_FILE)
 
@@ -52,6 +54,8 @@ class SettingsPage(QWidget):
             self.config.add_section("ModelTraining")
         if not self.config.has_section("FineTuning"):
             self.config.add_section("FineTuning")
+        if not self.config.has_section("Sync"):
+            self.config.add_section("Sync")
 
         self.gb_style = ""
 
@@ -80,6 +84,7 @@ class SettingsPage(QWidget):
         self.nav_list.addItem("Model Training")
         self.nav_list.addItem("Fine-Tuning")
         self.nav_list.addItem("Access Control")
+        self.nav_list.addItem("Sync Settings")
         self.nav_list.setCurrentRow(0)
         self.nav_list.currentRowChanged.connect(self.switch_settings_page)
         nav_layout.addWidget(self.nav_list)
@@ -96,6 +101,7 @@ class SettingsPage(QWidget):
         self.stacked_widget.addWidget(self.build_training_settings())
         self.stacked_widget.addWidget(self.build_finetuning_settings())
         self.stacked_widget.addWidget(self.build_access_control())
+        self.stacked_widget.addWidget(self.build_sync_settings())
 
         content_layout.addWidget(self.stacked_widget)
 
@@ -130,27 +136,69 @@ class SettingsPage(QWidget):
         automation_layout.setSpacing(15)
         automation_layout.setContentsMargins(15, 20, 15, 15)
 
-        self.ai_validation_cb = QCheckBox("Generate AI Validation File")
-        self.json_process_txt_cb = QCheckBox("Enable Auto Stacker Signal")
         self.summary_ini_cb = QCheckBox("Update Summary.ini File")
-        self.tar_creation_cb = QCheckBox("Enable TAR File Creation")
         self.json_read_cb = QCheckBox("Read barcode from extraBarcode.json")
 
         for cb in (
-            self.ai_validation_cb,
-            self.json_process_txt_cb,
             self.summary_ini_cb,
-            self.tar_creation_cb,
             self.json_read_cb,
         ):
             cb.setFont(QFont("Segoe UI", 10))
 
-        automation_layout.addWidget(self.ai_validation_cb, 0, 0)
-        automation_layout.addWidget(self.json_process_txt_cb, 0, 1)
-        automation_layout.addWidget(self.summary_ini_cb, 1, 0)
-        automation_layout.addWidget(self.tar_creation_cb, 1, 1)
-        automation_layout.addWidget(self.json_read_cb, 2, 0)
+        automation_layout.addWidget(self.summary_ini_cb, 0, 0)
+        automation_layout.addWidget(self.json_read_cb, 0, 1)
         layout.addWidget(automation_group)
+
+        # ViTrox Automation (VVTS)
+        vitrox_group = QGroupBox(" ViTrox Verification Tool Solution (VVTS) Auto-Paste")
+        vitrox_group.setStyleSheet(self.gb_style)
+        vitrox_layout = QFormLayout(vitrox_group)
+        vitrox_layout.setSpacing(12)
+        vitrox_layout.setContentsMargins(15, 20, 15, 15)
+
+        self.vitrox_paste_cb = QCheckBox("Auto-paste barcode into ViTrox after process settles")
+        self.vitrox_paste_cb.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        vitrox_layout.addRow(self.vitrox_paste_cb)
+
+        self.vitrox_title_edit = QLineEdit("ViTrox Verification Tool Solution")
+        self.vitrox_title_edit.setFont(QFont("Segoe UI", 10))
+        self.vitrox_title_edit.setMinimumHeight(28)
+        vitrox_layout.addRow("ViTrox Window Title Pattern:", self.vitrox_title_edit)
+
+        self.vitrox_mode_combo = QComboBox()
+        self.vitrox_mode_combo.addItems([
+            "Auto (Match ViTrox Panel/Board selection)",
+            "Panel Barcode",
+            "Board Barcode"
+        ])
+        self.vitrox_mode_combo.setFont(QFont("Segoe UI", 10))
+        self.vitrox_mode_combo.setMinimumHeight(28)
+        vitrox_layout.addRow("Barcode Paste Mode:", self.vitrox_mode_combo)
+
+        self.vitrox_enter_cb = QCheckBox("Send {ENTER} key after pasting")
+        self.vitrox_enter_cb.setChecked(True)
+        self.vitrox_enter_cb.setFont(QFont("Segoe UI", 10))
+
+        self.vitrox_ok_cb = QCheckBox("Click 'Ok' button in ViTrox after pasting")
+        self.vitrox_ok_cb.setFont(QFont("Segoe UI", 10))
+
+        self.vitrox_front_cb = QCheckBox("Bring ViTrox window to foreground when pasting")
+        self.vitrox_front_cb.setChecked(True)
+        self.vitrox_front_cb.setFont(QFont("Segoe UI", 10))
+
+        cb_row = QHBoxLayout()
+        cb_row.addWidget(self.vitrox_enter_cb)
+        cb_row.addWidget(self.vitrox_ok_cb)
+        cb_row.addWidget(self.vitrox_front_cb)
+        vitrox_layout.addRow("Automation Options:", cb_row)
+
+        btn_test_vitrox = QPushButton(" Test ViTrox Auto-Paste Connection")
+        btn_test_vitrox.setFixedHeight(30)
+        btn_test_vitrox.setFont(QFont("Segoe UI", 9, QFont.Bold))
+        btn_test_vitrox.clicked.connect(self.test_vitrox_paste)
+        vitrox_layout.addRow("", btn_test_vitrox)
+
+        layout.addWidget(vitrox_group)
 
         # Model & Processing
         model_group = QGroupBox(" Model & Processing Parameters")
@@ -159,10 +207,6 @@ class SettingsPage(QWidget):
         model_layout.setSpacing(15)
         model_layout.setContentsMargins(15, 20, 15, 15)
 
-        self.stability_wait_spin = QSpinBox()
-        self.stability_wait_spin.setRange(1, 60)
-        self.stability_checks_spin = QSpinBox()
-        self.stability_checks_spin.setRange(1, 10)
         self.confidence_spin = QDoubleSpinBox()
         self.confidence_spin.setRange(0.1, 1.0)
         self.confidence_spin.setSingleStep(0.01)
@@ -175,8 +219,6 @@ class SettingsPage(QWidget):
         self.theme_combo.addItems(["Light Mode", "Night Mode"])
 
         for w in (
-            self.stability_wait_spin,
-            self.stability_checks_spin,
             self.confidence_spin,
             self.model_missing_combo,
             self.theme_combo,
@@ -185,8 +227,6 @@ class SettingsPage(QWidget):
             w.setMinimumHeight(28)
             w.setFixedWidth(200 if isinstance(w, QComboBox) else 150)
 
-        model_layout.addRow("Folder Stability Wait (s):", self.stability_wait_spin)
-        model_layout.addRow("Stability Checks:", self.stability_checks_spin)
         model_layout.addRow("YOLO Confidence Threshold:", self.confidence_spin)
         model_layout.addRow("Model Missing Behavior:", self.model_missing_combo)
         model_layout.addRow("App Theme Mode:", self.theme_combo)
@@ -261,9 +301,7 @@ class SettingsPage(QWidget):
             ("WEIGHTS_DIR", "AI Models (Weights):"),
             ("SUMMARY_OUTPUT_DIR", "Summary Logs:"),
             ("OUTPUT_STORAGE", "Storage Destination:"),
-            ("LOGMES_DIR", "Log Messages:"),
             ("WORKING_DIR", "Working Directory:"),
-            ("PROCESS_RESULT_DIR", "Process Results:"),
         ]
 
         self.prod_path_edits = {}
@@ -319,12 +357,14 @@ class SettingsPage(QWidget):
         self.train_cache_cb = QCheckBox("Cache Images (Faster)")
         self.train_balance_cb = QCheckBox("Auto-Balance Classes")
         self.train_early_cb = QCheckBox("Early Stopping")
+        self.train_archive_cb = QCheckBox("Archive Dataset (.zip) to Network")
 
         for cb in (
             self.train_network_cb,
             self.train_cache_cb,
             self.train_balance_cb,
             self.train_early_cb,
+            self.train_archive_cb,
         ):
             cb.setFont(QFont("Segoe UI", 10))
 
@@ -332,6 +372,7 @@ class SettingsPage(QWidget):
         automation_layout.addWidget(self.train_cache_cb, 0, 1)
         automation_layout.addWidget(self.train_balance_cb, 1, 0)
         automation_layout.addWidget(self.train_early_cb, 1, 1)
+        automation_layout.addWidget(self.train_archive_cb, 2, 0, 1, 2)
         layout.addWidget(automation_group)
 
         # Model Processing
@@ -391,6 +432,32 @@ class SettingsPage(QWidget):
         weights_row.addWidget(self.auto_train_weights_edit)
         weights_row.addWidget(btn_weights)
 
+        self.training_archive_edit = QLineEdit()
+        self.training_archive_edit.setFont(QFont("Segoe UI", 10))
+        self.training_archive_edit.setMinimumHeight(28)
+        btn_archive = QPushButton("...")
+        btn_archive.setFixedSize(40, 28)
+        btn_archive.clicked.connect(
+            lambda: self._browse_path(self.training_archive_edit)
+        )
+        archive_row = QHBoxLayout()
+        archive_row.setContentsMargins(0, 0, 0, 0)
+        archive_row.addWidget(self.training_archive_edit)
+        archive_row.addWidget(btn_archive)
+
+        self.training_metrics_edit = QLineEdit()
+        self.training_metrics_edit.setFont(QFont("Segoe UI", 10))
+        self.training_metrics_edit.setMinimumHeight(28)
+        btn_metrics = QPushButton("...")
+        btn_metrics.setFixedSize(40, 28)
+        btn_metrics.clicked.connect(
+            lambda: self._browse_path(self.training_metrics_edit)
+        )
+        metrics_row = QHBoxLayout()
+        metrics_row.setContentsMargins(0, 0, 0, 0)
+        metrics_row.addWidget(self.training_metrics_edit)
+        metrics_row.addWidget(btn_metrics)
+
         self.auto_train_min_img_spin = QSpinBox()
         self.auto_train_min_img_spin.setRange(1, 10000)
         self.auto_train_min_img_spin.setValue(300)
@@ -400,6 +467,8 @@ class SettingsPage(QWidget):
 
         auto_layout.addRow("Good Sample Directory:", good_sample_row)
         auto_layout.addRow("Weights Directory (.pt):", weights_row)
+        auto_layout.addRow("Training Archive Directory (.zip):", archive_row)
+        auto_layout.addRow("Training Metrics Directory:", metrics_row)
         auto_layout.addRow(
             "Min Images Threshold (Strictly >):", self.auto_train_min_img_spin
         )
@@ -515,6 +584,245 @@ class SettingsPage(QWidget):
         layout.addStretch()
         return page
 
+    def build_sync_settings(self):
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(15)
+
+        lbl = QLabel("Sync & Cache Settings")
+        lbl.setFont(QFont("Segoe UI", 18, QFont.Bold))
+        lbl.setStyleSheet("padding-bottom: 5px;")
+        layout.addWidget(lbl)
+
+        desc_lbl = QLabel(
+            "Eliminate field network latency by caching server weights and staging files in local temporary storage."
+        )
+        desc_lbl.setFont(QFont("Segoe UI", 9))
+        desc_lbl.setStyleSheet("color: #64748b; padding-bottom: 5px;")
+        layout.addWidget(desc_lbl)
+
+        # 1. Local Cache Configuration
+        # Local Cache Folder Structure (hardcoded):
+        # - cache/weights/            (Temporary AI model weights .pt)
+        # - cache/summary/            (Temporary summary.ini output logs)
+        # - cache/unknown_collection/ (Temporary unclassified defect images before server sync)
+        cache_group = QGroupBox(" Local Cache Configuration")
+        cache_group.setStyleSheet(self.gb_style)
+        cache_layout = QFormLayout(cache_group)
+        cache_layout.setSpacing(15)
+        cache_layout.setContentsMargins(15, 20, 15, 15)
+
+        self.sync_enable_cb = QCheckBox("Sync to Server")
+        self.sync_enable_cb.setFont(QFont("Segoe UI", 10, QFont.Bold))
+
+        self.sync_cleanup_mode_combo = QComboBox()
+        self.sync_cleanup_mode_combo.addItems([
+            "Delete When Switching to Next Model (Recommended)",
+            "Delete Immediately After Folder Processed",
+            "Keep in Local Cache (Manual Clean)",
+        ])
+        self.sync_cleanup_mode_combo.setFont(QFont("Segoe UI", 10))
+        self.sync_cleanup_mode_combo.setMinimumHeight(28)
+
+        cache_layout.addRow("Synchronize:", self.sync_enable_cb)
+        cache_layout.addRow("Model Lifecycle Policy:", self.sync_cleanup_mode_combo)
+        layout.addWidget(cache_group)
+
+        # 2. Model Weights Sync
+        model_sync_group = QGroupBox(" Model Weights Sync & Processing")
+        model_sync_group.setStyleSheet(self.gb_style)
+        model_sync_layout = QGridLayout(model_sync_group)
+        model_sync_layout.setSpacing(15)
+        model_sync_layout.setContentsMargins(15, 20, 15, 15)
+
+        self.sync_cache_weights_cb = QCheckBox("Import Model (.pt) from Server to Local Cache for Classify")
+        self.sync_delete_model_cb = QCheckBox("Delete Local Cached Model when Finished / Ready for Next Model")
+        for cb in (self.sync_cache_weights_cb, self.sync_delete_model_cb):
+            cb.setFont(QFont("Segoe UI", 10))
+
+        model_sync_layout.addWidget(self.sync_cache_weights_cb, 0, 0)
+        model_sync_layout.addWidget(self.sync_delete_model_cb, 1, 0)
+        layout.addWidget(model_sync_group)
+
+        # 3. Server Data Push
+        push_group = QGroupBox(" Data Push to Server")
+        push_group.setStyleSheet(self.gb_style)
+        push_layout = QGridLayout(push_group)
+        push_layout.setSpacing(15)
+        push_layout.setContentsMargins(15, 20, 15, 15)
+
+        self.sync_push_server_cb = QCheckBox("Push All Processed Data (yoloAI.json, Results) to Server")
+        self.sync_push_summary_cb = QCheckBox("Synchronize Summary Logs to Server Summary Directory")
+        self.sync_push_unknown_cb = QCheckBox("Push Unknown / Defect Collections to Server Storage")
+        for cb in (self.sync_push_server_cb, self.sync_push_summary_cb, self.sync_push_unknown_cb):
+            cb.setFont(QFont("Segoe UI", 10))
+
+        push_layout.addWidget(self.sync_push_server_cb, 0, 0)
+        push_layout.addWidget(self.sync_push_summary_cb, 1, 0)
+        push_layout.addWidget(self.sync_push_unknown_cb, 2, 0)
+        layout.addWidget(push_group)
+
+        # 4. Cache Maintenance & Actions
+        tools_group = QGroupBox(" Cache Operations")
+        tools_group.setStyleSheet(self.gb_style)
+        tools_layout = QHBoxLayout(tools_group)
+        tools_layout.setSpacing(15)
+        tools_layout.setContentsMargins(15, 20, 15, 15)
+
+        btn_clear = QPushButton("Clear Local Cache")
+        btn_clear.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        btn_clear.setMinimumHeight(35)
+        btn_clear.clicked.connect(self.clear_local_cache)
+
+        btn_open = QPushButton("Open Local Directory")
+        btn_open.setFont(QFont("Segoe UI", 10))
+        btn_open.setMinimumHeight(35)
+        btn_open.clicked.connect(self.open_local_cache)
+
+        btn_test = QPushButton("Test Network Path")
+        btn_test.setFont(QFont("Segoe UI", 10))
+        btn_test.setMinimumHeight(35)
+        btn_test.clicked.connect(self.test_sync_paths)
+
+        tools_layout.addWidget(btn_clear)
+        tools_layout.addWidget(btn_open)
+        tools_layout.addWidget(btn_test)
+        layout.addWidget(tools_group)
+
+        # Save Button
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        self.sync_save_btn = QPushButton(" Save Sync Settings")
+        self.sync_save_btn.setObjectName("saveButton")
+        self.sync_save_btn.setMinimumHeight(35)
+        self.sync_save_btn.setFixedWidth(220)
+        self.sync_save_btn.setFont(QFont("Segoe UI", 10, QFont.Bold))
+        self.sync_save_btn.clicked.connect(self.save_settings)
+        btn_layout.addWidget(self.sync_save_btn)
+        layout.addLayout(btn_layout)
+
+        layout.addStretch()
+        return page
+
+    def get_local_cache_dir(self):
+        """Returns the hardcoded local cache directory.
+
+        Local Cache Folder Structure (hardcoded):
+        cache/
+        ├── weights/            (Temporary AI model weights .pt)
+        ├── summary/            (Temporary summary.ini output logs)
+        └── unknown_collection/ (Temporary unclassified defect images before server sync)
+        """
+        base_dir = os.path.dirname(CONFIG_FILE)
+        return os.path.join(base_dir, "cache")
+
+    def clear_local_cache(self):
+        folder = self.get_local_cache_dir()
+        if not os.path.exists(folder):
+            QMessageBox.information(self, "Cache Empty", f"Cache directory does not exist yet:\n{folder}")
+            return
+
+        reply = QMessageBox.question(
+            self,
+            "Confirm Clear Cache",
+            f"Are you sure you want to clear all cached models and temporary files in:\n{folder}?\n\nEmpty subfolders (weights, summary, unknown_collection) will be preserved.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply == QMessageBox.Yes:
+            count = 0
+            try:
+                for sub in ["weights", "summary", "unknown_collection"]:
+                    sub_p = os.path.join(folder, sub)
+                    if os.path.exists(sub_p):
+                        for item in os.listdir(sub_p):
+                            if item == ".gitkeep":
+                                continue
+                            p = os.path.join(sub_p, item)
+                            if os.path.isfile(p) or os.path.islink(p):
+                                os.unlink(p)
+                                count += 1
+                            elif os.path.isdir(p):
+                                shutil.rmtree(p, ignore_errors=True)
+                                count += 1
+                    else:
+                        os.makedirs(sub_p, exist_ok=True)
+                QMessageBox.information(
+                    self, "Success", f"Cleared {count} item(s) from local cache.\nEmpty subfolders are preserved."
+                )
+            except Exception as e:
+                QMessageBox.critical(self, "Error", f"Failed to clear cache: {e}")
+
+    def open_local_cache(self):
+        folder = self.get_local_cache_dir()
+        os.makedirs(folder, exist_ok=True)
+        for sub in ["weights", "summary", "unknown_collection"]:
+            os.makedirs(os.path.join(folder, sub), exist_ok=True)
+        try:
+            os.startfile(folder)
+        except Exception as e:
+            QMessageBox.warning(self, "Error", f"Could not open directory:\n{e}")
+
+    def test_sync_paths(self):
+        weights_dir = self.config.get("Paths", "weights_dir", fallback="")
+        summary_dir = self.config.get("Paths", "summary_output_dir", fallback="")
+        output_storage = self.config.get("Paths", "output_storage", fallback="")
+
+        results = []
+        for name, p in [
+            ("Weights Dir", weights_dir),
+            ("Summary Dir", summary_dir),
+            ("Output Storage", output_storage),
+        ]:
+            if not p:
+                results.append(f"⚪ {name}: Not configured")
+            elif os.path.exists(p):
+                results.append(f"✅ {name}: Reachable ({p})")
+            else:
+                results.append(f"❌ {name}: Unreachable / Not Found ({p})")
+
+        QMessageBox.information(self, "Server Path Diagnostics", "\n\n".join(results))
+
+    def test_vitrox_paste(self):
+        try:
+            from vitrox_automation import ViTroxAutomation
+            title = self.vitrox_title_edit.text().strip() or "ViTrox Verification Tool Solution"
+            mode_map = {0: "Auto", 1: "Panel", 2: "Board"}
+            auto = ViTroxAutomation(
+                window_title=title,
+                barcode_mode=mode_map.get(self.vitrox_mode_combo.currentIndex(), "Auto"),
+                press_enter=self.vitrox_enter_cb.isChecked(),
+                click_ok=self.vitrox_ok_cb.isChecked(),
+                bring_to_front=self.vitrox_front_cb.isChecked(),
+            )
+            win_info = auto.find_vitrox_window()
+            if not win_info:
+                QMessageBox.warning(
+                    self,
+                    "ViTrox Window Not Found",
+                    f"Could not locate an active window matching:\n'{title}'\n\n"
+                    f"Please ensure ViTrox Verification Tool Solution is running on this PC and try again."
+                )
+                return
+
+            test_barcode = "TEST-BARCODE-12345"
+            success, msg = auto.paste_barcode(test_barcode)
+            if success:
+                QMessageBox.information(
+                    self,
+                    "ViTrox Auto-Paste Test",
+                    f"✅ Success!\n\n{msg}"
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "ViTrox Auto-Paste Notice",
+                    f"⚠️ Automation Notice:\n\n{msg}"
+                )
+        except Exception as e:
+            QMessageBox.critical(self, "Test Error", f"Failed to test ViTrox automation:\n{e}")
+
     def load_settings(self):
         self.config.read(CONFIG_FILE)
 
@@ -543,38 +851,38 @@ class SettingsPage(QWidget):
                 val = self.config.get("Paths", key.lower(), fallback="")
             edit.setText(val)
 
-        self.ai_validation_cb.setChecked(
-            self.config.getboolean("Settings", "enable_ai_validation", fallback=True)
-        )
-        self.json_process_txt_cb.setChecked(
-            self.config.getboolean(
-                "Settings", "enable_json_process_txt", fallback=False
-            )
-        )
         self.summary_ini_cb.setChecked(
             self.config.getboolean("Settings", "enable_summary_ini", fallback=True)
-        )
-        self.tar_creation_cb.setChecked(
-            self.config.getboolean("Settings", "enable_tar_creation", fallback=True)
         )
         self.json_read_cb.setChecked(
             self.config.getboolean("Settings", "enable_json_read", fallback=False)
         )
 
-        self.stability_wait_spin.setValue(
-            self.config.getint(
-                "Settings",
-                "STABILITY_WAIT",
-                fallback=self.config.getint("Settings", "stability_wait", fallback=2),
-            )
+        # ViTrox Automation
+        self.vitrox_paste_cb.setChecked(
+            self.config.getboolean("ViTroxAutomation", "enable_vitrox_paste", fallback=True)
         )
-        self.stability_checks_spin.setValue(
-            self.config.getint(
-                "Settings",
-                "STABILITY_CHECKS",
-                fallback=self.config.getint("Settings", "stability_checks", fallback=2),
-            )
+        self.vitrox_title_edit.setText(
+            self.config.get("ViTroxAutomation", "window_title", fallback="ViTrox Verification Tool Solution")
         )
+        v_mode = self.config.get("ViTroxAutomation", "barcode_mode", fallback="Auto")
+        if "Panel" in v_mode:
+            self.vitrox_mode_combo.setCurrentIndex(1)
+        elif "Board" in v_mode:
+            self.vitrox_mode_combo.setCurrentIndex(2)
+        else:
+            self.vitrox_mode_combo.setCurrentIndex(0)
+
+        self.vitrox_enter_cb.setChecked(
+            self.config.getboolean("ViTroxAutomation", "press_enter", fallback=True)
+        )
+        self.vitrox_ok_cb.setChecked(
+            self.config.getboolean("ViTroxAutomation", "click_ok", fallback=False)
+        )
+        self.vitrox_front_cb.setChecked(
+            self.config.getboolean("ViTroxAutomation", "bring_to_front", fallback=True)
+        )
+
         self.confidence_spin.setValue(
             self.config.getfloat(
                 "Settings",
@@ -610,6 +918,9 @@ class SettingsPage(QWidget):
         self.train_early_cb.setChecked(
             self.config.getboolean("ModelTraining", "early_stopping", fallback=True)
         )
+        self.train_archive_cb.setChecked(
+            self.config.getboolean("ModelTraining", "enable_dataset_backup", fallback=True)
+        )
         self.train_base_model.setCurrentText(
             self.config.get("ModelTraining", "base_model", fallback="yolov8n")
         )
@@ -643,6 +954,26 @@ class SettingsPage(QWidget):
         self.auto_train_min_img_spin.setValue(
             self.config.getint("ModelTraining", "auto_train_min_images", fallback=300)
         )
+        archive_fallback = (
+            r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Training Archives"
+        )
+        self.training_archive_edit.setText(
+            self.config.get(
+                "Paths",
+                "training_archive_dir",
+                fallback=archive_fallback,
+            )
+        )
+        metrics_fallback = (
+            r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Training Metrics"
+        )
+        self.training_metrics_edit.setText(
+            self.config.get(
+                "Paths",
+                "training_metrics_dir",
+                fallback=metrics_fallback,
+            )
+        )
 
         # Fine-Tuning
         self.fine_epochs.setValue(
@@ -661,6 +992,35 @@ class SettingsPage(QWidget):
         )
         self.op_users_edit.setText(
             self.config.get("Settings", "operator_users", fallback="")
+        )
+
+        # Sync & Cache Settings
+        self.sync_enable_cb.setChecked(
+            self.config.getboolean("Sync", "enable_sync_cache", fallback=False)
+        )
+        self.sync_cache_weights_cb.setChecked(
+            self.config.getboolean("Sync", "cache_weights", fallback=True)
+        )
+        self.sync_delete_model_cb.setChecked(
+            self.config.getboolean("Sync", "delete_model_after_process", fallback=True)
+        )
+        cleanup_val = self.config.get(
+            "Sync", "cleanup_mode", fallback="Delete When Switching to Next Model (Recommended)"
+        )
+        idx = self.sync_cleanup_mode_combo.findText(cleanup_val)
+        if idx >= 0:
+            self.sync_cleanup_mode_combo.setCurrentIndex(idx)
+        else:
+            self.sync_cleanup_mode_combo.setCurrentIndex(0)
+
+        self.sync_push_server_cb.setChecked(
+            self.config.getboolean("Sync", "push_data_to_server", fallback=True)
+        )
+        self.sync_push_summary_cb.setChecked(
+            self.config.getboolean("Sync", "push_summary", fallback=True)
+        )
+        self.sync_push_unknown_cb.setChecked(
+            self.config.getboolean("Sync", "push_unknown", fallback=True)
         )
 
         self.apply_theme_from_config()
@@ -682,35 +1042,41 @@ class SettingsPage(QWidget):
             self.config.set("Paths", key, edit.text())
 
         self.config.set(
-            "Settings", "enable_ai_validation", str(self.ai_validation_cb.isChecked())
-        )
-        self.config.set(
-            "Settings",
-            "enable_json_process_txt",
-            str(self.json_process_txt_cb.isChecked()),
-        )
-        self.config.set(
             "Settings", "enable_summary_ini", str(self.summary_ini_cb.isChecked())
-        )
-        self.config.set(
-            "Settings", "enable_tar_creation", str(self.tar_creation_cb.isChecked())
         )
         self.config.set(
             "Settings", "enable_json_read", str(self.json_read_cb.isChecked())
         )
 
+        # ViTrox Automation
+        if not self.config.has_section("ViTroxAutomation"):
+            self.config.add_section("ViTroxAutomation")
         self.config.set(
-            "Settings", "stability_wait", str(self.stability_wait_spin.value())
+            "ViTroxAutomation", "enable_vitrox_paste", str(self.vitrox_paste_cb.isChecked())
         )
         self.config.set(
-            "Settings", "STABILITY_WAIT", str(self.stability_wait_spin.value())
+            "ViTroxAutomation", "window_title", self.vitrox_title_edit.text().strip()
+        )
+        mode_map = {0: "Auto", 1: "Panel", 2: "Board"}
+        self.config.set(
+            "ViTroxAutomation", "barcode_mode", mode_map.get(self.vitrox_mode_combo.currentIndex(), "Auto")
         )
         self.config.set(
-            "Settings", "stability_checks", str(self.stability_checks_spin.value())
+            "ViTroxAutomation", "press_enter", str(self.vitrox_enter_cb.isChecked())
         )
         self.config.set(
-            "Settings", "STABILITY_CHECKS", str(self.stability_checks_spin.value())
+            "ViTroxAutomation", "click_ok", str(self.vitrox_ok_cb.isChecked())
         )
+        self.config.set(
+            "ViTroxAutomation", "bring_to_front", str(self.vitrox_front_cb.isChecked())
+        )
+        if self.config.has_option("Settings", "enable_tar_creation"):
+            self.config.remove_option("Settings", "enable_tar_creation")
+        if self.config.has_option("Paths", "logmes_dir"):
+            self.config.remove_option("Paths", "logmes_dir")
+        if self.config.has_option("Paths", "LOGMES_DIR"):
+            self.config.remove_option("Paths", "LOGMES_DIR")
+
         self.config.set(
             "Settings", "confidence_threshold", str(self.confidence_spin.value())
         )
@@ -740,6 +1106,11 @@ class SettingsPage(QWidget):
             "ModelTraining", "early_stopping", str(self.train_early_cb.isChecked())
         )
         self.config.set(
+            "ModelTraining",
+            "enable_dataset_backup",
+            str(self.train_archive_cb.isChecked()),
+        )
+        self.config.set(
             "ModelTraining", "base_model", self.train_base_model.currentText()
         )
         self.config.set("ModelTraining", "epochs", str(self.train_epochs.value()))
@@ -760,14 +1131,40 @@ class SettingsPage(QWidget):
             "auto_train_min_images",
             str(self.auto_train_min_img_spin.value()),
         )
+        self.config.set(
+            "Paths", "training_archive_dir", self.training_archive_edit.text()
+        )
+        self.config.set(
+            "Paths", "training_metrics_dir", self.training_metrics_edit.text()
+        )
 
         # Fine-Tuning
         self.config.set("FineTuning", "epochs", str(self.fine_epochs.value()))
         self.config.set("FineTuning", "learning_rate", str(self.fine_lr.value()))
         self.config.set("FineTuning", "freeze_layers", str(self.fine_freeze.value()))
 
+        # Sync & Cache Settings
+        if not self.config.has_section("Sync"):
+            self.config.add_section("Sync")
+        self.config.set("Sync", "enable_sync_cache", str(self.sync_enable_cb.isChecked()))
+        self.config.set("Sync", "local_cache_dir", "cache")
+        self.config.set("Sync", "cache_weights", str(self.sync_cache_weights_cb.isChecked()))
+        self.config.set("Sync", "delete_model_after_process", str(self.sync_delete_model_cb.isChecked()))
+        self.config.set("Sync", "cleanup_mode", self.sync_cleanup_mode_combo.currentText())
+        self.config.set("Sync", "push_data_to_server", str(self.sync_push_server_cb.isChecked()))
+        self.config.set("Sync", "push_summary", str(self.sync_push_summary_cb.isChecked()))
+        self.config.set("Sync", "push_unknown", str(self.sync_push_unknown_cb.isChecked()))
+
         with open(CONFIG_FILE, "w") as f:
             self.config.write(f)
+
+        # Notify detection_ui so any changed paths, prefix, or thresholds take effect immediately
+        target_dashboard = getattr(self, "parent_dashboard", None) or self.parent()
+        if target_dashboard and hasattr(target_dashboard, "detection_ui"):
+            try:
+                target_dashboard.detection_ui.load_config()
+            except Exception as e:
+                print(f"Error reloading detection_ui config: {e}")
 
         # Trigger theme refresh across all open windows
         for widget in QApplication.topLevelWidgets():

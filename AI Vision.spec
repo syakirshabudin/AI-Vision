@@ -19,6 +19,7 @@ a = Analysis(
         ('errorCode.txt', '.'),
         ('defect_dataset.yaml', '.'),
         ('weights', 'weights'),
+        ('cache', 'cache'),
         ('yolov8n-cls.pt', '.')
     ] + u_datas,
     binaries=u_binaries + [
@@ -28,7 +29,7 @@ a = Analysis(
         ('C:\\Windows\\System32\\vcomp140.dll', '.'),
         ('C:\\Windows\\System32\\concrt140.dll', '.')
     ],
-    hiddenimports=['PyQt5', 'requests', 'urllib3', 'configparser', 'sympy', 'networkx', 'jinja2', 'fsspec', 'filelock', 'mpmath', 'modulefinder', 'PIL.ImageEnhance', 'PIL.ImageOps', 'PIL.Image', 'PIL.ImageFilter', 'PIL.ImageDraw', 'html.parser', 'torchgen', 'torchgen.api', 'torchgen.api.python', 'torchgen.model', 'torchgen.utils'] + u_hidden,
+    hiddenimports=['PyQt5', 'requests', 'urllib3', 'configparser', 'sympy', 'networkx', 'jinja2', 'fsspec', 'filelock', 'mpmath', 'modulefinder', 'PIL.ImageEnhance', 'PIL.ImageOps', 'PIL.Image', 'PIL.ImageFilter', 'PIL.ImageDraw', 'html.parser', 'torchgen', 'torchgen.api', 'torchgen.api.python', 'torchgen.model', 'torchgen.utils', 'pywinauto', 'win32gui', 'win32con', 'win32clipboard', 'comtypes'] + u_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
@@ -100,6 +101,20 @@ if os.path.exists('weights'):
         shutil.rmtree(dest_weights)
     shutil.copytree('weights', dest_weights)
     print("  Copied: weights folder")
+
+# Ensure clean empty cache folders in dist root for local caching
+cache_dist = os.path.join(dist_path, 'cache')
+for sub in ['weights', 'summary', 'unknown_collection']:
+    sub_path = os.path.join(cache_dist, sub)
+    os.makedirs(sub_path, exist_ok=True)
+    for itm in os.listdir(sub_path):
+        if itm != '.gitkeep':
+            p = os.path.join(sub_path, itm)
+            if os.path.isfile(p):
+                os.remove(p)
+            elif os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=True)
+    print(f"  Created empty cache subfolder: {sub_path}")
 
 # --- POST BUILD STEP: Bypass PyInstaller Hang by manually copying PyTorch ---
 import glob

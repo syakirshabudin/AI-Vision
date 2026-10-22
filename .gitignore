@@ -28,8 +28,11 @@ MANIFEST
 *.exe
 
 # PyInstaller
-# Keep AI Vision.spec, ignore PyInstaller cache directories
+# Keep AI Vision.spec, ignore PyInstaller cache directories and alternative spec files
 *.manifest
+AI Vision V2.spec
+AI Vision V3.spec
+Vitrox verification tool solution.spec
 
 # Environments & Dependencies (Do NOT push libraries or venvs)
 yolo_env/
@@ -41,7 +44,7 @@ venv.bak/
 .venv/
 
 # Model Weights & YOLO outputs (Large binaries)
-weights/
+/weights/
 *.pt
 *.pth
 *.onnx
@@ -52,6 +55,15 @@ weights/
 runs/
 finetune_runs/
 training_data/
+
+# Local cache contents (preserve folder structure via .gitkeep)
+cache/*
+!cache/**/
+!cache/**/.gitkeep
+
+# Test & Dummy Data
+Dummy/
+Json file/
 
 # Logs & runtime files
 *.log
