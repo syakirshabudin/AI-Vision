@@ -1,0 +1,904 @@
+{% extends "base.html" %}
+
+{% block extra_css %}
+<style>
+    .completion-filter-bar {
+        background: var(--card-bg);
+        border: 1px solid var(--glass-border);
+        border-left: 4px solid var(--primary-blue);
+        border-radius: 12px;
+        padding: 12px 18px;
+        margin-bottom: 22px;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+    }
+
+    .completion-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 16px;
+        margin-bottom: 22px;
+    }
+
+    @media (max-width: 1100px) {
+        .completion-kpi-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+
+    @media (max-width: 600px) {
+        .completion-kpi-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .comp-flashcard {
+        background: var(--card-bg);
+        border: 1px solid var(--glass-border);
+        border-radius: 12px;
+        padding: 16px 18px;
+        box-shadow: var(--shadow-premium);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        position: relative;
+        overflow: hidden;
+    }
+
+    .comp-flashcard::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        height: 3px;
+        background: var(--primary-blue);
+    }
+
+    .comp-flashcard.card-green::before {
+        background: #10b981;
+    }
+
+    .comp-flashcard.card-blue::before {
+        background: #3b82f6;
+    }
+
+    .comp-flashcard.card-amber::before {
+        background: #f59e0b;
+    }
+
+    .comp-flashcard.card-purple::before {
+        background: #a855f7;
+    }
+
+    .comp-card-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+    }
+
+    .comp-card-label {
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-muted);
+    }
+
+    .comp-scope-pill {
+        font-size: 0.65rem;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: rgba(59, 130, 246, 0.12);
+        color: var(--primary-blue);
+        border: 1px solid rgba(59, 130, 246, 0.25);
+        white-space: nowrap;
+    }
+
+    .comp-scope-pill.baseline {
+        background: rgba(16, 185, 129, 0.12);
+        color: #10b981;
+        border-color: rgba(16, 185, 129, 0.25);
+    }
+
+    .comp-card-val {
+        font-family: 'Outfit', sans-serif;
+        font-size: 1.75rem;
+        font-weight: 800;
+        color: var(--text-heading);
+        line-height: 1.15;
+        margin: 4px 0;
+    }
+
+    .comp-card-sub {
+        font-size: 0.76rem;
+        color: var(--text-secondary);
+        line-height: 1.35;
+    }
+
+    .big-quadrant-card {
+        padding: 22px 24px;
+        margin-bottom: 28px;
+    }
+
+    .comp-chart-box {
+        background: rgba(0, 0, 0, 0.015);
+        border: 1px solid var(--glass-border);
+        border-radius: 10px;
+        padding: 14px 16px;
+        margin-bottom: 18px;
+    }
+
+    [data-theme="dark"] .comp-chart-box {
+        background: rgba(255, 255, 255, 0.015);
+    }
+
+    .section-divider-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 18px 0 10px 0;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--glass-border);
+    }
+
+    .ai-badge-yes {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        background: rgba(16, 185, 129, 0.14);
+        color: #10b981;
+        border: 1px solid rgba(16, 185, 129, 0.35);
+    }
+
+    .ai-badge-no {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        background: rgba(239, 68, 68, 0.12);
+        color: #ef4444;
+        border: 1px solid rgba(239, 68, 68, 0.30);
+    }
+
+    .status-pill-trained {
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.70rem;
+        font-weight: 700;
+        background: rgba(16, 185, 129, 0.14);
+        color: #10b981;
+    }
+
+    .status-pill-ready {
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.70rem;
+        font-weight: 700;
+        background: rgba(59, 130, 246, 0.14);
+        color: #3b82f6;
+    }
+
+    .status-pill-need {
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 0.70rem;
+        font-weight: 700;
+        background: rgba(245, 158, 11, 0.14);
+        color: #f59e0b;
+    }
+
+    .comp-table-wrap {
+        max-height: 360px;
+        overflow-y: auto;
+        overflow-x: auto;
+        border: 1px solid var(--glass-border);
+        border-radius: 8px;
+    }
+
+    .comp-table-wrap thead th {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--table-header-bg, var(--card-bg));
+        border-bottom: 2px solid var(--glass-border);
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    .progress-mini-bar {
+        width: 80px;
+        height: 6px;
+        background: rgba(148, 163, 184, 0.25);
+        border-radius: 999px;
+        overflow: hidden;
+        display: inline-block;
+        vertical-align: middle;
+        margin-right: 6px;
+    }
+
+    .progress-mini-fill {
+        height: 100%;
+        background: #10b981;
+        border-radius: 999px;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page-header-banner" style="margin-bottom: 20px;">
+    <div class="page-header-title">
+        <h1 style="font-size: 1.85rem; letter-spacing: -0.02em;">Model Training Completion &amp; AI Readiness</h1>
+        <p style="margin-top: 4px; max-width: 920px;">
+            Summary of trained vs. untrained YOLO models across covered AOI machines.
+        </p>
+    </div>
+    <div class="filter-group-single-line" style="flex: 0 0 auto;">
+        <button onclick="refreshCompletionData()" class="btn-action btn-action-primary" id="btn-comp-refresh">
+            <span>Refresh Completion</span>
+        </button>
+    </div>
+</div>
+
+<!-- Timeline & Bay Filter Bar -->
+<div class="completion-filter-bar">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+        <div>
+            <span
+                style="font-family: 'Outfit', sans-serif; font-size: 0.90rem; font-weight: 700; color: var(--text-heading); display: block; line-height: 1.2;">Timeline
+                Filter</span>
+            <span style="font-size: 0.68rem; color: var(--text-muted);">Applies to Flashcards 2, 3, 4 &amp;
+                Tables</span>
+        </div>
+
+        <div class="trend-btn-group" id="comp-period-buttons">
+            <button type="button" class="trend-toggle-btn active" id="comp-btn-all" onclick="setTimelineMode('all')">All
+            </button>
+            <button type="button" class="trend-toggle-btn" id="comp-btn-ww"
+                onclick="setTimelineMode('ww')">Workweek</button>
+            <button type="button" class="trend-toggle-btn" id="comp-btn-monthly"
+                onclick="setTimelineMode('monthly')">Monthly</button>
+        </div>
+
+        <div id="comp-ww-wrap" style="display: none;">
+            <select id="comp-ww-select" class="filter-select-enhanced" onchange="applyCompletionFilters()">
+                <option value="">All Workweeks</option>
+                {% for ww in comp_data.timeline_options.workweeks %}
+                <option value="{{ ww }}">{{ ww }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div id="comp-month-wrap" style="display: none;">
+            <select id="comp-month-select" class="filter-select-enhanced" onchange="applyCompletionFilters()">
+                <option value="">All Months</option>
+                {% for m in comp_data.timeline_options.months %}
+                <option value="{{ m }}">{{ m }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div>
+            <select id="comp-bay-select" class="filter-select-enhanced" onchange="applyCompletionFilters()">
+                <option value="">All Bays (Sorted by Bay)</option>
+                {% for b in comp_data.bays %}
+                <option value="{{ b }}">Bay {{ b }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <button type="button" class="btn-action btn-action-outline" onclick="resetCompletionFilters()"
+            style="padding: 5px 12px; font-size: 0.74rem;">
+            Reset
+        </button>
+    </div>
+
+</div>
+
+<!-- 4 Top Flashcards -->
+<div class="completion-kpi-grid">
+    <!-- Flashcard 1: Trained Models over Total Programme in Machine -->
+    <div class="comp-flashcard card-green">
+        <div class="comp-card-top">
+            <span class="comp-card-label">Trained Model</span>
+        </div>
+        <div class="comp-card-val" style="color: #10b981;" id="fc1-val">
+            {{ "{:,}".format(comp_data.kpis.total_weights_in_folder) }} / {{
+            "{:,}".format(comp_data.kpis.total_models_1y) }}
+        </div>
+        <div class="comp-card-sub" id="fc1-sub">
+            {% set w_pct = ((comp_data.kpis.total_weights_in_folder / comp_data.kpis.total_models_1y * 100) if
+            comp_data.kpis.total_models_1y else 0) %}
+            <strong>{{ "%.1f"|format(w_pct) }}%</strong> trained ({{
+            "{:,}".format(comp_data.kpis.total_weights_in_folder) }} weights in folder)
+        </div>
+    </div>
+
+    <!-- Flashcard 2: Active Trained Models over Total Programme in Machine -->
+    <div class="comp-flashcard card-blue">
+        <div class="comp-card-top">
+            <span class="comp-card-label">Active Models(&ge;1x)</span>
+        </div>
+        <div class="comp-card-val" style="color: #3b82f6;" id="fc2-val">
+            {{ "{:,}".format(comp_data.kpis.active_trained_1y) }} / {{ "{:,}".format(comp_data.kpis.active_models_1y) }}
+        </div>
+        <div class="comp-card-sub" id="fc2-sub">
+            <strong>{{ comp_data.kpis.completion_pct_1y }}%</strong> active trained &bull; {{
+            "{:,}".format(comp_data.kpis.untrained_models_1y) }} untrained
+        </div>
+    </div>
+
+    <!-- Flashcard 3: Models Need to Train -->
+    <div class="comp-flashcard card-amber">
+        <div class="comp-card-top">
+            <span class="comp-card-label">Untrained Models</span>
+        </div>
+        <div class="comp-card-val" style="color: #f59e0b;" id="fc3-val">
+            {{ "{:,}".format(comp_data.kpis.untrained_models_1y) }}
+        </div>
+        <div class="comp-card-sub" id="fc3-sub">
+            Untrained models without .pt weights
+        </div>
+    </div>
+
+    <!-- Flashcard 4: Untrained Models Ready to Train (10/10 Boards in Project_Readiness CSV) -->
+    <div class="comp-flashcard card-purple">
+        <div class="comp-card-top">
+            <span class="comp-card-label">Ready to Train (10/10 Boards)</span>
+        </div>
+        <div class="comp-card-val" style="color: #a855f7;" id="fc4-val">
+            {{ "{:,}".format(comp_data.kpis.ready_to_train_1y) }}
+        </div>
+        <div class="comp-card-sub" id="fc4-sub">
+            Out of untrained &bull; {{ "{:,}".format(comp_data.kpis.need_images_1y) }} incomplete (&lt; 10/10 boards)
+        </div>
+    </div>
+</div>
+
+<!-- 1 Big Quadrant: Bay Chart + Covered Machines Table + Model Breakdown -->
+<div class="custom-table-card big-quadrant-card">
+    <div class="quadrant-header">
+        <div>
+            <h2 class="quadrant-title">Covered AOI Machines, Running Models &amp; YOLO AI Status</h2>
+            <p class="quadrant-subtitle">
+                Live production model and YOLO AI status across covered machines, plus Bay-level trained/untrained
+                readiness.
+            </p>
+        </div>
+        <div style="font-size: 0.78rem; color: var(--text-secondary);">
+            <strong id="comp-ai-running-summary">{{ comp_data.kpis.ai_running_machines }} / {{
+                comp_data.kpis.machines_covered }}</strong> Machines Running YOLO AI
+        </div>
+    </div>
+
+    <!-- Bay Completion Chart -->
+    <div class="comp-chart-box">
+        <div class="chart-legend-row">
+            <span style="font-size: 0.80rem; font-weight: 700; color: var(--text-heading);">Model Training Completion by
+                Bay</span>
+            <div style="display: flex; align-items: center; gap: 12px; font-size: 0.72rem;">
+                <span style="display: flex; align-items: center; gap: 4px;"><span
+                        style="width: 10px; height: 10px; border-radius: 2px; background: #10b981; display: inline-block;"></span>
+                    Trained</span>
+                <span style="display: flex; align-items: center; gap: 4px;"><span
+                        style="width: 10px; height: 10px; border-radius: 2px; background: #3b82f6; display: inline-block;"></span>
+                    Ready to Train (10/10)</span>
+                <span style="display: flex; align-items: center; gap: 4px;"><span
+                        style="width: 10px; height: 10px; border-radius: 2px; background: #f59e0b; display: inline-block;"></span>
+                    Incomplete (&lt;10/10)</span>
+            </div>
+        </div>
+        <div style="height: 210px; width: 100%;">
+            <canvas id="compBayChart"></canvas>
+        </div>
+    </div>
+
+    <!-- 7-Machine Table -->
+    <div class="section-divider-header">
+        <h3 style="margin: 0; font-size: 0.96rem; font-weight: 700; color: var(--text-heading);">
+            Covered Machines &amp; Current Running Model (<span id="comp-machine-count">{{ comp_data.machines|length
+                }}</span> Machines)
+        </h3>
+        <span style="font-size: 0.74rem; color: var(--text-muted);">Click any column header to sort &bull; Default
+            sorted by Bay</span>
+    </div>
+
+    <div class="comp-table-wrap" style="margin-bottom: 22px;">
+        <table class="data-table uniform-table" id="comp-machines-table">
+            <thead>
+                <tr>
+                    <th style="width: 40px;">#</th>
+                    <th onclick="sortMachineTable('bay')">Bay &#8645;</th>
+                    <th onclick="sortMachineTable('machine')">Machine &#8645;</th>
+                    <th onclick="sortMachineTable('workcell')">Workcell &#8645;</th>
+                    <th onclick="sortMachineTable('server')">Server &#8645;</th>
+                    <th onclick="sortMachineTable('current_model')">Model Currently Run &#8645;</th>
+                    <th onclick="sortMachineTable('yolo_ai_running')">YOLO AI&#8645;</th>
+                    <th onclick="sortMachineTable('total_models')">Total Models &#8645;</th>
+                    <th onclick="sortMachineTable('trained_models')">Trained &#8645;</th>
+                    <th onclick="sortMachineTable('untrained_models')">Untrained &#8645;</th>
+                    <th onclick="sortMachineTable('ready_to_train')">Ready (10/10) &#8645;</th>
+                    <th onclick="sortMachineTable('completion_pct')">Completion % &#8645;</th>
+                </tr>
+            </thead>
+            <tbody id="comp-machines-tbody"></tbody>
+        </table>
+    </div>
+
+    <!-- Model-Level Detail Table (Sorted by Bay) -->
+    <div class="section-divider-header">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <h3 style="margin: 0; font-size: 0.96rem; font-weight: 700; color: var(--text-heading);">
+                Model Readiness Breakdown (Sorted by Bay)
+            </h3>
+            <div class="trend-btn-group">
+                <button type="button" class="trend-toggle-btn active" id="mdl-filter-all"
+                    onclick="setModelStatusFilter('all')">All</button>
+                <button type="button" class="trend-toggle-btn" id="mdl-filter-trained"
+                    onclick="setModelStatusFilter('trained')">Trained</button>
+                <button type="button" class="trend-toggle-btn" id="mdl-filter-untrained"
+                    onclick="setModelStatusFilter('untrained')">Untrained</button>
+                <button type="button" class="trend-toggle-btn" id="mdl-filter-ready"
+                    onclick="setModelStatusFilter('ready')">Ready (10/10)</button>
+            </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 10px;">
+            <input type="text" id="comp-model-search" class="filter-input-compact"
+                placeholder="Search model, bay, machine..." oninput="renderModelsTable()" style="width: 220px;">
+            <span style="font-size: 0.74rem; color: var(--text-secondary);">
+                Showing <strong id="comp-models-showing">0</strong> of <strong id="comp-models-total">0</strong>
+            </span>
+        </div>
+    </div>
+
+    <div class="comp-table-wrap">
+        <table class="data-table uniform-table" id="comp-models-table">
+            <thead>
+                <tr>
+                    <th style="width: 40px;">#</th>
+                    <th onclick="sortModelsTable('bay')">Bay &#8645;</th>
+                    <th onclick="sortModelsTable('machine')">Machine &#8645;</th>
+                    <th onclick="sortModelsTable('model')">Model Name &#8645;</th>
+                    <th onclick="sortModelsTable('status')">Training Status &#8645;</th>
+                    <th onclick="sortModelsTable('dataset_count')">Boards (10/10) &#8645;</th>
+                    <th onclick="sortModelsTable('last_used_date')">Last Used &#8645;</th>
+                    <th onclick="sortModelsTable('workweek')">Workweek &#8645;</th>
+                </tr>
+            </thead>
+            <tbody id="comp-models-tbody"></tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    let compData = {{ comp_data | tojson | safe }};
+    let timelineMode = 'all'; // 'all', 'ww', 'monthly'
+    let modelStatusFilter = 'all'; // 'all', 'trained', 'untrained', 'ready'
+    let machineSortCol = 'bay';
+    let machineSortAsc = true;
+    let modelSortCol = 'bay';
+    let modelSortAsc = true;
+    let bayChartInstance = null;
+
+    function baySortKey(b) {
+        const m = String(b || '').trim().match(/^(\d+)(.*)$/);
+        if (m) return [parseInt(m[1], 10), (m[2] || '').toUpperCase()];
+        return [9999, String(b || '').toUpperCase()];
+    }
+
+    function compareBay(a, b) {
+        const ka = baySortKey(a);
+        const kb = baySortKey(b);
+        if (ka[0] !== kb[0]) return ka[0] - kb[0];
+        return ka[1].localeCompare(kb[1]);
+    }
+
+    function setTimelineMode(mode) {
+        timelineMode = mode;
+        ['all', 'ww', 'monthly'].forEach(m => {
+            const btn = document.getElementById(`comp-btn-${m}`);
+            if (btn) btn.classList.toggle('active', m === mode);
+        });
+        document.getElementById('comp-ww-wrap').style.display = (mode === 'ww') ? 'block' : 'none';
+        document.getElementById('comp-month-wrap').style.display = (mode === 'monthly') ? 'block' : 'none';
+
+        if (mode === 'ww' && !document.getElementById('comp-ww-select').value) {
+            const sel = document.getElementById('comp-ww-select');
+            if (sel.options.length > 1) sel.selectedIndex = 1;
+        }
+        if (mode === 'monthly' && !document.getElementById('comp-month-select').value) {
+            const sel = document.getElementById('comp-month-select');
+            if (sel.options.length > 1) sel.selectedIndex = 1;
+        }
+        applyCompletionFilters();
+    }
+
+    function resetCompletionFilters() {
+        document.getElementById('comp-ww-select').value = '';
+        document.getElementById('comp-month-select').value = '';
+        document.getElementById('comp-bay-select').value = '';
+        document.getElementById('comp-model-search').value = '';
+        setModelStatusFilter('all');
+        setTimelineMode('all');
+    }
+
+    function getFilteredEntries() {
+        const selectedWW = document.getElementById('comp-ww-select').value;
+        const selectedMonth = document.getElementById('comp-month-select').value;
+        const selectedBay = document.getElementById('comp-bay-select').value;
+
+        return (compData.model_entries || []).filter(e => {
+            if (selectedBay && e.bay !== selectedBay) return false;
+            if (timelineMode === 'ww' && selectedWW) {
+                if (!(e.active_workweeks || []).includes(selectedWW)) return false;
+            } else if (timelineMode === 'monthly' && selectedMonth) {
+                if (!(e.active_months || []).includes(selectedMonth)) return false;
+            }
+            return true;
+        });
+    }
+
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function syncFilterDropdownOptions() {
+        const opts = compData.timeline_options || {};
+        const syncSelect = (id, items, defaultLabel, prefix = '') => {
+            const sel = document.getElementById(id);
+            if (!sel || !Array.isArray(items)) return;
+            const prev = sel.value;
+            sel.innerHTML = `<option value="">${escapeHtml(defaultLabel)}</option>` +
+                items.map(v => `<option value="${escapeHtml(v)}">${escapeHtml(prefix + v)}</option>`).join('');
+            if (prev && items.includes(prev)) sel.value = prev;
+        };
+        syncSelect('comp-ww-select', opts.workweeks || [], 'All Workweeks');
+        syncSelect('comp-month-select', opts.months || [], 'All Months');
+        syncSelect('comp-bay-select', compData.bays || [], 'All Bays (Sorted by Bay)', 'Bay ');
+    }
+
+    function applyCompletionFilters() {
+        const selectedWW = document.getElementById('comp-ww-select').value;
+        const selectedMonth = document.getElementById('comp-month-select').value;
+        const selectedBay = document.getElementById('comp-bay-select').value;
+
+        let scopeText = 'Previous 5 Months';
+        if (timelineMode === 'ww') scopeText = selectedWW ? `Workweek ${selectedWW}` : 'All Workweeks';
+        else if (timelineMode === 'monthly') scopeText = selectedMonth ? `Month ${selectedMonth}` : 'All Months';
+        if (selectedBay) scopeText += ` • Bay ${selectedBay}`;
+
+        const periodLbl = document.getElementById('comp-active-period-label');
+        if (periodLbl) periodLbl.innerText = `Showing ${scopeText}`;
+        ['fc2-scope', 'fc3-scope', 'fc4-scope'].forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.innerText = scopeText;
+        });
+
+        // Update Flashcard 1 from compData.kpis
+        const kpis = compData.kpis || {};
+        const totalModels1y = Number(kpis.total_models_1y || 0);
+        const totalWeights = Number(kpis.total_weights_in_folder || 0);
+        const wPct = totalModels1y > 0 ? ((totalWeights / totalModels1y) * 100).toFixed(1) : '0.0';
+        const fc1Val = document.getElementById('fc1-val');
+        const fc1Sub = document.getElementById('fc1-sub');
+        if (fc1Val) fc1Val.innerText = `${totalWeights.toLocaleString()} / ${totalModels1y.toLocaleString()}`;
+        if (fc1Sub) fc1Sub.innerHTML = `<strong>${wPct}%</strong> trained (${totalWeights.toLocaleString()} weights in folder)`;
+
+        // Deduplicate filtered entries to unique models for Flashcards 2, 3, 4
+        const filteredEntries = getFilteredEntries();
+        const uniqueMap = {};
+        filteredEntries.forEach(e => {
+            const mKey = String(e.model || '').trim().toLowerCase();
+            if (!mKey) return;
+            if (!uniqueMap[mKey]) {
+                uniqueMap[mKey] = {
+                    is_trained: Boolean(e.is_trained),
+                    ready_to_train: Boolean(e.ready_to_train)
+                };
+            } else {
+                uniqueMap[mKey].is_trained = uniqueMap[mKey].is_trained || Boolean(e.is_trained);
+                uniqueMap[mKey].ready_to_train = (!uniqueMap[mKey].is_trained) && (uniqueMap[mKey].ready_to_train || Boolean(e.ready_to_train));
+            }
+        });
+
+        const uniqueList = Object.values(uniqueMap);
+        const activeCount = uniqueList.length;
+        const trainedCount = uniqueList.filter(u => u.is_trained).length;
+        const untrainedCount = activeCount - trainedCount;
+        const readyCount = uniqueList.filter(u => !u.is_trained && u.ready_to_train).length;
+        const needImgsCount = untrainedCount - readyCount;
+
+        const trainedPct = activeCount > 0 ? ((trainedCount / activeCount) * 100).toFixed(1) : '0.0';
+        const untrainedPct = activeCount > 0 ? ((untrainedCount / activeCount) * 100).toFixed(1) : '0.0';
+
+        document.getElementById('fc2-val').innerText = `${trainedCount.toLocaleString()} / ${activeCount.toLocaleString()}`;
+        document.getElementById('fc2-sub').innerHTML = `<strong>${trainedPct}%</strong> active models trained &bull; ${untrainedCount.toLocaleString()} untrained`;
+
+        document.getElementById('fc3-val').innerText = untrainedCount.toLocaleString();
+        document.getElementById('fc3-sub').innerText = `${untrainedPct}% of active models need training`;
+
+        document.getElementById('fc4-val').innerText = readyCount.toLocaleString();
+        document.getElementById('fc4-sub').innerText = `Out of ${untrainedCount.toLocaleString()} untrained • ${needImgsCount.toLocaleString()} incomplete (< 10/10 boards)`;
+
+        renderMachinesTable(filteredEntries);
+        renderBayChart(filteredEntries);
+        renderModelsTable(filteredEntries);
+    }
+
+    function sortMachineTable(col) {
+        if (machineSortCol === col) machineSortAsc = !machineSortAsc;
+        else { machineSortCol = col; machineSortAsc = true; }
+        renderMachinesTable(getFilteredEntries());
+    }
+
+    function renderMachinesTable(filteredEntries) {
+        const selectedBay = document.getElementById('comp-bay-select').value;
+        const perMachine = {};
+        filteredEntries.forEach(e => {
+            if (!perMachine[e.machine]) {
+                perMachine[e.machine] = { total: 0, trained: 0, untrained: 0, ready: 0 };
+            }
+            perMachine[e.machine].total++;
+            if (e.is_trained) perMachine[e.machine].trained++;
+            else {
+                perMachine[e.machine].untrained++;
+                if (e.ready_to_train) perMachine[e.machine].ready++;
+            }
+        });
+
+        let rows = (compData.machines || []).filter(m => !selectedBay || m.bay === selectedBay).map(m => {
+            const counts = perMachine[m.machine] || { total: 0, trained: 0, untrained: 0, ready: 0 };
+            const pct = counts.total > 0 ? ((counts.trained / counts.total) * 100).toFixed(1) : '0.0';
+            return {
+                ...m,
+                total_models: counts.total,
+                trained_models: counts.trained,
+                untrained_models: counts.untrained,
+                ready_to_train: counts.ready,
+                completion_pct: parseFloat(pct)
+            };
+        });
+
+        rows.sort((a, b) => {
+            let cmp = 0;
+            if (machineSortCol === 'bay') cmp = compareBay(a.bay, b.bay);
+            else if (typeof a[machineSortCol] === 'number' || typeof a[machineSortCol] === 'boolean') {
+                cmp = (Number(a[machineSortCol]) || 0) - (Number(b[machineSortCol]) || 0);
+            } else {
+                cmp = String(a[machineSortCol] || '').localeCompare(String(b[machineSortCol] || ''));
+            }
+            return machineSortAsc ? cmp : -cmp;
+        });
+
+        document.getElementById('comp-machine-count').innerText = rows.length;
+        const runningSummaryEl = document.getElementById('comp-ai-running-summary');
+        if (runningSummaryEl) {
+            const runningCnt = rows.filter(r => r.yolo_ai_running).length;
+            runningSummaryEl.innerText = `${runningCnt} / ${rows.length}`;
+        }
+        const tbody = document.getElementById('comp-machines-tbody');
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="12" style="text-align:center; padding:18px; color:var(--text-muted);">No machines match the selected filter.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = rows.map((m, idx) => {
+            const aiBadge = m.yolo_ai_running
+                ? `<span class="ai-badge-yes"><span class="online-indicator-dot pulse"></span> Running</span>`
+                : `<span class="ai-badge-no">Offline</span>`;
+            const inspCount = Number(m.total_inspections || 0);
+            const compPct = Number(m.completion_pct || 0);
+            const curModel = m.current_model || '-';
+            const modelPill = (curModel && curModel !== '-')
+                ? (m.current_model_trained
+                    ? `<span class="status-pill-trained" style="margin-left:6px; font-size:0.64rem; padding:1px 6px;">Trained</span>`
+                    : `<span class="status-pill-need" style="margin-left:6px; font-size:0.64rem; padding:1px 6px;">Untrained</span>`)
+                : '';
+            const srcLabel = m.model_source === 'AOP' ? 'AOP' : 'Last seen';
+            return `
+                <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${escapeHtml(m.bay || '-')}</strong></td>
+                    <td><code>${escapeHtml(m.machine || '-')}</code></td>
+                    <td>${escapeHtml(m.workcell || '-')}</td>
+                    <td style="font-size:0.74rem;">${escapeHtml(m.server || '-')}</td>
+                    <td>
+                        <div style="font-weight:700; color:var(--text-heading);">${escapeHtml(curModel)}${modelPill}</div>
+                        <div style="font-size:0.68rem; color:var(--text-muted);">${srcLabel}: ${escapeHtml(m.last_seen || '-')} (${inspCount.toLocaleString()} AI insp)</div>
+                    </td>
+                    <td>${aiBadge}</td>
+                    <td><strong>${Number(m.total_models || 0).toLocaleString()}</strong></td>
+                    <td style="color:#10b981; font-weight:700;">${Number(m.trained_models || 0).toLocaleString()}</td>
+                    <td style="color:#f59e0b; font-weight:700;">${Number(m.untrained_models || 0).toLocaleString()}</td>
+                    <td style="color:#3b82f6; font-weight:700;">${Number(m.ready_to_train || 0).toLocaleString()}</td>
+                    <td>
+                        <span class="progress-mini-bar"><span class="progress-mini-fill" style="width:${Math.min(100, Math.max(0, compPct))}%;"></span></span>
+                        <strong>${compPct.toFixed(1)}%</strong>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    function renderBayChart(filteredEntries) {
+        const selectedBay = document.getElementById('comp-bay-select').value;
+        const bayMap = {};
+        (compData.bays || []).forEach(b => {
+            if (!selectedBay || b === selectedBay) {
+                bayMap[b] = { trained: 0, ready: 0, need: 0 };
+            }
+        });
+        filteredEntries.forEach(e => {
+            const b = e.bay || '-';
+            if (!bayMap[b]) bayMap[b] = { trained: 0, ready: 0, need: 0 };
+            if (e.is_trained) bayMap[b].trained++;
+            else if (e.ready_to_train) bayMap[b].ready++;
+            else bayMap[b].need++;
+        });
+
+        const sortedBays = Object.keys(bayMap).sort(compareBay);
+        const labels = sortedBays.map(b => `Bay ${b}`);
+        const trainedData = sortedBays.map(b => bayMap[b].trained);
+        const readyData = sortedBays.map(b => bayMap[b].ready);
+        const needData = sortedBays.map(b => bayMap[b].need);
+
+        const ctx = document.getElementById('compBayChart').getContext('2d');
+        if (bayChartInstance) bayChartInstance.destroy();
+
+        bayChartInstance = new Chart(ctx, {
+            type: 'bar',
+            data: {
+                labels,
+                datasets: [
+                    { label: 'Trained', data: trainedData, backgroundColor: '#10b981', borderRadius: 3 },
+                    { label: 'Ready to Train (10/10)', data: readyData, backgroundColor: '#3b82f6', borderRadius: 3 },
+                    { label: 'Incomplete (<10/10)', data: needData, backgroundColor: '#f59e0b', borderRadius: 3 }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: { stacked: true, grid: { display: false } },
+                    y: { stacked: true, beginAtZero: true }
+                },
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+    }
+
+    function setModelStatusFilter(st) {
+        modelStatusFilter = st;
+        ['all', 'trained', 'untrained', 'ready'].forEach(k => {
+            const btn = document.getElementById(`mdl-filter-${k}`);
+            if (btn) btn.classList.toggle('active', k === st);
+        });
+        renderModelsTable();
+    }
+
+    function sortModelsTable(col) {
+        if (modelSortCol === col) modelSortAsc = !modelSortAsc;
+        else { modelSortCol = col; modelSortAsc = true; }
+        renderModelsTable();
+    }
+
+    function renderModelsTable(preFiltered) {
+        const base = preFiltered || getFilteredEntries();
+        const q = (document.getElementById('comp-model-search').value || '').trim().toLowerCase();
+
+        let rows = base.filter(e => {
+            if (modelStatusFilter === 'trained' && !e.is_trained) return false;
+            if (modelStatusFilter === 'untrained' && e.is_trained) return false;
+            if (modelStatusFilter === 'ready' && (e.is_trained || !e.ready_to_train)) return false;
+            if (q) {
+                const hay = `${e.bay} ${e.machine} ${e.model} ${e.status} ${e.workweek}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        rows.sort((a, b) => {
+            let cmp = 0;
+            if (modelSortCol === 'bay') cmp = compareBay(a.bay, b.bay);
+            else if (modelSortCol === 'dataset_count') cmp = (a.dataset_count || 0) - (b.dataset_count || 0);
+            else cmp = String(a[modelSortCol] || '').localeCompare(String(b[modelSortCol] || ''));
+            return modelSortAsc ? cmp : -cmp;
+        });
+
+        document.getElementById('comp-models-total').innerText = rows.length.toLocaleString();
+        const displayRows = rows.slice(0, 300);
+        document.getElementById('comp-models-showing').innerText = displayRows.length.toLocaleString();
+
+        const tbody = document.getElementById('comp-models-tbody');
+        if (!displayRows.length) {
+            tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:18px; color:var(--text-muted);">No models match the selected filters.</td></tr>';
+            return;
+        }
+
+        const selectedWW = (document.getElementById('comp-ww-select')?.value || '').trim();
+        tbody.innerHTML = displayRows.map((e, idx) => {
+            let pill = `<span class="status-pill-need">Incomplete (&lt;10/10)</span>`;
+            if (e.is_trained) pill = `<span class="status-pill-trained">Trained</span>`;
+            else if (e.ready_to_train) pill = `<span class="status-pill-ready">Ready to Train (10/10)</span>`;
+            const dispWW = (timelineMode === 'ww' && selectedWW && (e.active_workweeks || []).includes(selectedWW))
+                ? selectedWW
+                : (e.workweek || '-');
+            const wwTitle = (e.active_workweeks || []).length
+                ? `Active workweeks: ${(e.active_workweeks || []).slice(-6).join(', ')}`
+                : '';
+
+            return `
+                <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${escapeHtml(e.bay || '-')}</strong></td>
+                    <td><code>${escapeHtml(e.machine || '-')}</code></td>
+                    <td style="font-weight:600;">${escapeHtml(e.model || '-')}</td>
+                    <td>${pill}</td>
+                    <td>${escapeHtml(e.board_progress || '0/10')} <span style="font-size:0.70rem; color:var(--text-muted);">(${escapeHtml(e.readiness_status || 'No Data')})</span></td>
+                    <td>${escapeHtml(e.last_used_date || '-')}</td>
+                    <td title="${escapeHtml(wwTitle)}">${escapeHtml(dispWW)}</td>
+                </tr>
+            `;
+        }).join('');
+    }
+
+    async function refreshCompletionData() {
+        const btn = document.getElementById('btn-comp-refresh');
+        if (btn) btn.disabled = true;
+        try {
+            const resp = await fetch('/api/completion/data?force=1');
+            if (resp.ok) {
+                const payload = await resp.json();
+                if (payload && !payload.error) {
+                    compData = payload;
+                    syncFilterDropdownOptions();
+                    applyCompletionFilters();
+                    if (typeof showFormalToast === 'function') {
+                        showFormalToast('Completion data refreshed.', 'success');
+                    }
+                } else if (typeof showFormalToast === 'function') {
+                    showFormalToast(payload?.error || 'Failed to refresh completion data.', 'error');
+                }
+            } else if (typeof showFormalToast === 'function') {
+                showFormalToast(`Refresh failed (HTTP ${resp.status}).`, 'error');
+            }
+        } catch (err) {
+            console.error(err);
+            if (typeof showFormalToast === 'function') {
+                showFormalToast('Network error refreshing completion data.', 'error');
+            }
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        applyCompletionFilters();
+    });
+</script>
+{% endblock %}

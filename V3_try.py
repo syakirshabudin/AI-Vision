@@ -374,9 +374,8 @@ class DefectDetectionUI(QMainWindow):
             "enable_vitrox_paste": getattr(self, "ENABLE_VITROX_PASTE", True),
             "vitrox_window_title": getattr(self, "VITROX_WINDOW_TITLE", "ViTrox Verification Tool Solution"),
             "vitrox_barcode_mode": getattr(self, "VITROX_BARCODE_MODE", "Auto"),
+            "vitrox_space_handling": getattr(self, "VITROX_SPACE_HANDLING", "none"),
             "vitrox_press_enter": getattr(self, "VITROX_PRESS_ENTER", True),
-            "vitrox_click_ok": getattr(self, "VITROX_CLICK_OK", False),
-            "vitrox_bring_to_front": getattr(self, "VITROX_BRING_TO_FRONT", True),
         }
 
         self.stat_labels = {}
@@ -496,7 +495,8 @@ class DefectDetectionUI(QMainWindow):
         self.dry_run_cb.setChecked(getattr(self, "DRY_RUN", False))
         self.dry_run_cb.setCursor(Qt.PointingHandCursor)
         self.dry_run_cb.setToolTip(
-            "When enabled, copies the machine folder to working_dir and performs all analysis & cleanups there without touching the original machine folder."
+            "When enabled, operates directly on original machine folders without modifying, moving, or copying any images.\n"
+            "Only modified report/ticket files (3D_rep, 3D_info, repairTicket, etc.) and yoloAI.json are saved to working_dir."
         )
         self.dry_run_cb.toggled.connect(self.on_dry_run_toggled)
 
@@ -1313,9 +1313,8 @@ class DefectDetectionUI(QMainWindow):
             self.ENABLE_VITROX_PASTE = vitrox_sec.getboolean("enable_vitrox_paste", fallback=True) if hasattr(vitrox_sec, "getboolean") else True
             self.VITROX_WINDOW_TITLE = vitrox_sec.get("window_title", fallback="ViTrox Verification Tool Solution") if hasattr(vitrox_sec, "get") else "ViTrox Verification Tool Solution"
             self.VITROX_BARCODE_MODE = vitrox_sec.get("barcode_mode", fallback="Auto") if hasattr(vitrox_sec, "get") else "Auto"
+            self.VITROX_SPACE_HANDLING = vitrox_sec.get("space_handling", fallback="none") if hasattr(vitrox_sec, "get") else "none"
             self.VITROX_PRESS_ENTER = vitrox_sec.getboolean("press_enter", fallback=True) if hasattr(vitrox_sec, "getboolean") else True
-            self.VITROX_CLICK_OK = vitrox_sec.getboolean("click_ok", fallback=False) if hasattr(vitrox_sec, "getboolean") else False
-            self.VITROX_BRING_TO_FRONT = vitrox_sec.getboolean("bring_to_front", fallback=True) if hasattr(vitrox_sec, "getboolean") else True
 
             if hasattr(self, "settings"):
                 self.settings.update(
@@ -1332,9 +1331,8 @@ class DefectDetectionUI(QMainWindow):
                         "enable_vitrox_paste": self.ENABLE_VITROX_PASTE,
                         "vitrox_window_title": self.VITROX_WINDOW_TITLE,
                         "vitrox_barcode_mode": self.VITROX_BARCODE_MODE,
+                        "vitrox_space_handling": self.VITROX_SPACE_HANDLING,
                         "vitrox_press_enter": self.VITROX_PRESS_ENTER,
-                        "vitrox_click_ok": self.VITROX_CLICK_OK,
-                        "vitrox_bring_to_front": self.VITROX_BRING_TO_FRONT,
                     }
                 )
 
@@ -1534,6 +1532,10 @@ class DefectDetectionUI(QMainWindow):
         When classification is finished, push all output data (yoloAI.json, updated logs, unknown collections)
         from local working/target folder to the network / server folder.
         """
+        if getattr(self, "DRY_RUN", False):
+            self.signals.log.emit("   [SYNC] Dry-Run mode active: skipping push to server/machine folder.")
+            return
+
         if not getattr(self, "SYNC_ENABLED", False) or not getattr(self, "SYNC_PUSH_SERVER", False):
             return
 
@@ -1675,7 +1677,8 @@ class DefectDetectionUI(QMainWindow):
         total_unknown,
         processed_image_details,
     ):
-        """Write or update yoloAI.json directly in the machine folder to mark it as processed."""
+        """Write or update yoloAI.json directly in folder (or working_dir in dry-run) to mark it as processed."""
+        os.makedirs(folder, exist_ok=True)
         log_path = os.path.join(folder, "yoloAI.json")
         tmp_path = os.path.join(folder, "yoloAI.json.tmp")
 
@@ -1736,9 +1739,13 @@ class DefectDetectionUI(QMainWindow):
             with open(tmp_path, "w", encoding="utf-8") as f:
                 json.dump(payload, f, indent=2)
             os.replace(tmp_path, log_path)
-            self.signals.log.emit(
-                f"[OK] Wrote yoloAI.json to {os.path.basename(folder)}"
+            is_dry = getattr(self, "DRY_RUN", False)
+            log_msg = (
+                f"[DRY-RUN] Wrote yoloAI.json to working_dir for {os.path.basename(folder)}"
+                if is_dry
+                else f"[OK] Wrote yoloAI.json to {os.path.basename(folder)}"
             )
+            self.signals.log.emit(log_msg)
             return True
         except Exception as e:
             self.signals.log.emit(
@@ -1751,66 +1758,142 @@ class DefectDetectionUI(QMainWindow):
                 pass
             return False
 
-    def delete_pass_component_files(self, folder, primary_img_path, refdes=None):
+    def _move_file_safe(self, src_path, dest_dir):
         """
-        Automatically delete the PASS (falsecall) image, plus any companion / follower
-        images and .pgm files with the same reference designator (refdes).
+        Safely move src_path into dest_dir by copying, verifying file size, and only
+        then removing the original. Leaves src_path untouched on any failure.
         """
-        deleted_files = []
-
-        # 1. Delete the primary PASS image
+        if not src_path or not os.path.isfile(src_path) or not dest_dir:
+            return False
         try:
-            if os.path.isfile(primary_img_path):
-                os.remove(primary_img_path)
-                deleted_files.append(os.path.basename(primary_img_path))
+            os.makedirs(dest_dir, exist_ok=True)
+            dest_path = os.path.join(dest_dir, os.path.basename(src_path))
+            src_size = os.path.getsize(src_path)
+            shutil.copy2(src_path, dest_path)
+            if not os.path.isfile(dest_path) or os.path.getsize(dest_path) != src_size:
+                self.signals.log.emit(
+                    f"  [WARN] Verification failed moving {os.path.basename(src_path)} to {dest_dir}; keeping original in machine folder."
+                )
+                return False
+            os.remove(src_path)
+            return True
         except Exception as e:
             self.signals.log.emit(
-                f"  [WARN] Failed to delete PASS image {os.path.basename(primary_img_path)}: {e}"
+                f"  [WARN] Failed to move {os.path.basename(src_path)} to {dest_dir}: {e}; keeping original in machine folder."
             )
+            return False
 
-        # 2. Delete direct companion .pgm file (same stem as primary image)
+    def _backup_original_file(self, src_path, backup_dir):
+        """
+        Copy the untouched original file into backup_dir before editing in-place.
+        Does not overwrite an existing backup so multi-serial panels keep the true original.
+        """
+        if not backup_dir:
+            return True
+        if not src_path or not os.path.isfile(src_path):
+            return False
+        try:
+            os.makedirs(backup_dir, exist_ok=True)
+            dest_path = os.path.join(backup_dir, os.path.basename(src_path))
+            if os.path.exists(dest_path):
+                return True
+            src_size = os.path.getsize(src_path)
+            shutil.copy2(src_path, dest_path)
+            if not os.path.isfile(dest_path) or os.path.getsize(dest_path) != src_size:
+                self.signals.log.emit(
+                    f"  [ERROR] Backup verification failed for {os.path.basename(src_path)} in {backup_dir} — skipping edit to protect original file."
+                )
+                return False
+            self.signals.log.emit(
+                f"  [BACKUP] Copied original {os.path.basename(src_path)} to output_storage before editing."
+            )
+            return True
+        except Exception as e:
+            self.signals.log.emit(
+                f"  [ERROR] Failed to backup original {os.path.basename(src_path)} to {backup_dir}: {e} — skipping edit to protect original file."
+            )
+            return False
+
+    def delete_pass_component_files(
+        self,
+        folder,
+        primary_img_path,
+        refdes=None,
+        is_dry_run=False,
+        dry_dest_folder=None,
+        output_subdir=None,
+    ):
+        """
+        In production (Real Run):
+          Move the PASS (falsecall) image, plus any companion / follower images and .pgm
+          files with the same reference designator (refdes), from the original machine folder
+          into output_subdir (under output_storage) after verified copy.
+        In dry-run:
+          Do NOT delete, move, or copy any images.
+        """
+        if is_dry_run:
+            self.signals.log.emit(
+                f"🧪 [DRY-RUN] Skipping image move/delete for PASS refdes '{refdes}' (images left untouched)."
+            )
+            return
+
+        if not output_subdir:
+            self.signals.log.emit(
+                f"  [WARN] No output_storage destination configured; keeping PASS files for refdes '{refdes}' in machine folder."
+            )
+            return
+
+        moved_files = []
+        moved_paths = set()
+
+        # 1. Move the primary PASS image
+        if os.path.isfile(primary_img_path):
+            if self._move_file_safe(primary_img_path, output_subdir):
+                moved_paths.add(os.path.abspath(primary_img_path))
+                moved_files.append(os.path.basename(primary_img_path))
+
+        # 2. Move direct companion .pgm file (same stem as primary image)
         primary_stem = os.path.splitext(primary_img_path)[0]
         companion_pgm = primary_stem + ".pgm"
-        if os.path.isfile(companion_pgm):
-            try:
-                os.remove(companion_pgm)
-                deleted_files.append(os.path.basename(companion_pgm))
-            except Exception as e:
-                self.signals.log.emit(
-                    f"  [WARN] Failed to delete companion .pgm {os.path.basename(companion_pgm)}: {e}"
-                )
+        if (
+            os.path.isfile(companion_pgm)
+            and os.path.abspath(companion_pgm) not in moved_paths
+        ):
+            if self._move_file_safe(companion_pgm, output_subdir):
+                moved_paths.add(os.path.abspath(companion_pgm))
+                moved_files.append(os.path.basename(companion_pgm))
 
-        # 3. If refdes is provided, delete all companion/follower images and .pgm files with matching refdes
+        # 3. If refdes is provided, move all companion/follower images and .pgm files with matching refdes
         if refdes:
             ref_lower = refdes.lower()
             try:
                 for fn in os.listdir(folder):
                     full_p = os.path.join(folder, fn)
-                    if not os.path.isfile(full_p):
+                    if (
+                        not os.path.isfile(full_p)
+                        or os.path.abspath(full_p) in moved_paths
+                    ):
                         continue
                     stem, ext = os.path.splitext(fn)
                     ext_lower = ext.lower()
                     if ext_lower in (".jpg", ".jpeg", ".png", ".pgm"):
                         tokens = [t.lower() for t in re.split(r"[_\-]", stem)]
                         extracted = self.extract_refdes_from_filename(fn)
-                        if ref_lower in tokens or (extracted and extracted.lower() == ref_lower):
-                            try:
-                                if os.path.isfile(full_p):
-                                    os.remove(full_p)
-                                    deleted_files.append(fn)
-                            except Exception as e:
-                                self.signals.log.emit(
-                                    f"  [WARN] Failed to delete {fn}: {e}"
-                                )
+                        if ref_lower in tokens or (
+                            extracted and extracted.lower() == ref_lower
+                        ):
+                            if self._move_file_safe(full_p, output_subdir):
+                                moved_paths.add(os.path.abspath(full_p))
+                                moved_files.append(fn)
             except Exception as e:
                 self.signals.log.emit(
                     f"  [WARN] Error scanning folder for refdes {refdes} cleanup: {e}"
                 )
 
-        if deleted_files:
-            unique_deleted = list(dict.fromkeys(deleted_files))
+        if moved_files:
+            unique_moved = list(dict.fromkeys(moved_files))
             self.signals.log.emit(
-                f"[DELETE PASS] Cleaned {len(unique_deleted)} file(s) for refdes '{refdes}': {', '.join(unique_deleted[:5])}{'...' if len(unique_deleted) > 5 else ''}"
+                f"[MOVE PASS] Moved {len(unique_moved)} file(s) for refdes '{refdes}' to output_storage: {', '.join(unique_moved[:5])}{'...' if len(unique_moved) > 5 else ''}"
             )
 
     # ============================================================
@@ -1855,7 +1938,7 @@ class DefectDetectionUI(QMainWindow):
             return result_dict, removed
         return obj, 0
 
-    def prune_airesult_json(self, folder, passed_lower):
+    def prune_airesult_json(self, folder, passed_lower, dry_dest_folder=None, backup_dir=None):
         """Feature 1: Remove pass component records from AIRESULT.json based on refdes."""
         json_path = os.path.join(folder, "AIRESULT.json")
         if not os.path.isfile(json_path):
@@ -1865,17 +1948,30 @@ class DefectDetectionUI(QMainWindow):
                 data = json.load(f)
             pruned_data, removed = self._prune_components_recursive(data, passed_lower)
             if removed > 0:
-                tmp_path = json_path + ".tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    json.dump(pruned_data, f, indent=2)
-                os.replace(tmp_path, json_path)
-                self.signals.log.emit(
-                    f"  [CLEANUP-1] AIRESULT.json: {removed} pass component record(s) removed."
-                )
+                if dry_dest_folder:
+                    os.makedirs(dry_dest_folder, exist_ok=True)
+                    dest_json_path = os.path.join(dry_dest_folder, "AIRESULT.json")
+                    tmp_path = dest_json_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        json.dump(pruned_data, f, indent=2)
+                    os.replace(tmp_path, dest_json_path)
+                    self.signals.log.emit(
+                        f"🧪 [DRY-RUN] Copied modified AIRESULT.json to working_dir: {removed} pass component record(s) removed."
+                    )
+                else:
+                    if backup_dir and not self._backup_original_file(json_path, backup_dir):
+                        return
+                    tmp_path = json_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        json.dump(pruned_data, f, indent=2)
+                    os.replace(tmp_path, json_path)
+                    self.signals.log.emit(
+                        f"  [CLEANUP-1] AIRESULT.json: {removed} pass component record(s) removed."
+                    )
         except Exception as e:
             self.signals.log.emit(f"  [WARN] Error pruning AIRESULT.json: {e}")
 
-    def zero_errcode_in_rep(self, folder, passed_lower):
+    def zero_errcode_in_rep(self, folder, passed_lower, dry_dest_folder=None, backup_dir=None):
         """Feature 2: In cpi*.rep, change ErrCode (col 8) to '0' and clear defect desc for passed refdes."""
         try:
             rep_files = [
@@ -1917,17 +2013,30 @@ class DefectDetectionUI(QMainWindow):
                     modified_count += 1
 
             if modified_count > 0:
-                tmp_path = rep_path + ".tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.writelines(new_lines)
-                os.replace(tmp_path, rep_path)
-                self.signals.log.emit(
-                    f"  [CLEANUP-2] {os.path.basename(rep_path)}: ErrCode zeroed for {modified_count} line(s)."
-                )
+                if dry_dest_folder:
+                    os.makedirs(dry_dest_folder, exist_ok=True)
+                    dest_rep_path = os.path.join(dry_dest_folder, rep_files[0])
+                    tmp_path = dest_rep_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(new_lines)
+                    os.replace(tmp_path, dest_rep_path)
+                    self.signals.log.emit(
+                        f"🧪 [DRY-RUN] Copied modified {rep_files[0]} to working_dir: ErrCode zeroed for {modified_count} line(s)."
+                    )
+                else:
+                    if backup_dir and not self._backup_original_file(rep_path, backup_dir):
+                        return
+                    tmp_path = rep_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(new_lines)
+                    os.replace(tmp_path, rep_path)
+                    self.signals.log.emit(
+                        f"  [CLEANUP-2] {os.path.basename(rep_path)}: ErrCode zeroed for {modified_count} line(s)."
+                    )
         except Exception as e:
             self.signals.log.emit(f"  [WARN] Error modifying .rep file: {e}")
 
-    def remove_from_3d_info(self, folder, passed_lower):
+    def remove_from_3d_info(self, folder, passed_lower, dry_dest_folder=None, backup_dir=None):
         """Feature 3: Remove lines from 3D_info.txt matching passed refdes."""
         info_path = os.path.join(folder, "3D_info.txt")
         if not os.path.isfile(info_path):
@@ -1943,17 +2052,30 @@ class DefectDetectionUI(QMainWindow):
                 else:
                     kept.append(line)
             if removed > 0:
-                tmp_path = info_path + ".tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.writelines(kept)
-                os.replace(tmp_path, info_path)
-                self.signals.log.emit(
-                    f"  [CLEANUP-3] 3D_info.txt: {removed} line(s) removed."
-                )
+                if dry_dest_folder:
+                    os.makedirs(dry_dest_folder, exist_ok=True)
+                    dest_info_path = os.path.join(dry_dest_folder, "3D_info.txt")
+                    tmp_path = dest_info_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(kept)
+                    os.replace(tmp_path, dest_info_path)
+                    self.signals.log.emit(
+                        f"🧪 [DRY-RUN] Copied modified 3D_info.txt to working_dir: {removed} line(s) removed."
+                    )
+                else:
+                    if backup_dir and not self._backup_original_file(info_path, backup_dir):
+                        return
+                    tmp_path = info_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(kept)
+                    os.replace(tmp_path, info_path)
+                    self.signals.log.emit(
+                        f"  [CLEANUP-3] 3D_info.txt: {removed} line(s) removed."
+                    )
         except Exception as e:
             self.signals.log.emit(f"  [WARN] Error modifying 3D_info.txt: {e}")
 
-    def remove_from_3d_rep(self, folder, passed_lower):
+    def remove_from_3d_rep(self, folder, passed_lower, dry_dest_folder=None, backup_dir=None):
         """Feature 4: Remove lines from 3D_rep.txt matching passed refdes."""
         rep_path = os.path.join(folder, "3D_rep.txt")
         if not os.path.isfile(rep_path):
@@ -1972,17 +2094,30 @@ class DefectDetectionUI(QMainWindow):
                 else:
                     kept.append(line)
             if removed > 0:
-                tmp_path = rep_path + ".tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.writelines(kept)
-                os.replace(tmp_path, rep_path)
-                self.signals.log.emit(
-                    f"  [CLEANUP-4] 3D_rep.txt: {removed} line(s) removed."
-                )
+                if dry_dest_folder:
+                    os.makedirs(dry_dest_folder, exist_ok=True)
+                    dest_rep_path = os.path.join(dry_dest_folder, "3D_rep.txt")
+                    tmp_path = dest_rep_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(kept)
+                    os.replace(tmp_path, dest_rep_path)
+                    self.signals.log.emit(
+                        f"🧪 [DRY-RUN] Copied modified 3D_rep.txt to working_dir: {removed} line(s) removed."
+                    )
+                else:
+                    if backup_dir and not self._backup_original_file(rep_path, backup_dir):
+                        return
+                    tmp_path = rep_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(kept)
+                    os.replace(tmp_path, rep_path)
+                    self.signals.log.emit(
+                        f"  [CLEANUP-4] 3D_rep.txt: {removed} line(s) removed."
+                    )
         except Exception as e:
             self.signals.log.emit(f"  [WARN] Error modifying 3D_rep.txt: {e}")
 
-    def modify_repair_ticket(self, folder, passed_lower):
+    def modify_repair_ticket(self, folder, passed_lower, dry_dest_folder=None, backup_dir=None):
         """
         Feature 5: Edit repairTicket_pre.txt for all components classified as PASS.
 
@@ -2038,19 +2173,32 @@ class DefectDetectionUI(QMainWindow):
                 new_lines.append(line)
 
             if modified_count > 0:
-                tmp_path = ticket_path + ".tmp"
-                with open(tmp_path, "w", encoding="utf-8") as f:
-                    f.writelines(new_lines)
-                os.replace(tmp_path, ticket_path)
-                self.signals.log.emit(
-                    f"  [CLEANUP-5] repairTicket_pre.txt: {modified_count} line(s) modified."
-                )
+                if dry_dest_folder:
+                    os.makedirs(dry_dest_folder, exist_ok=True)
+                    dest_ticket_path = os.path.join(dry_dest_folder, "repairTicket_pre.txt")
+                    tmp_path = dest_ticket_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(new_lines)
+                    os.replace(tmp_path, dest_ticket_path)
+                    self.signals.log.emit(
+                        f"🧪 [DRY-RUN] Copied modified repairTicket_pre.txt to working_dir: {modified_count} line(s) modified."
+                    )
+                else:
+                    if backup_dir and not self._backup_original_file(ticket_path, backup_dir):
+                        return
+                    tmp_path = ticket_path + ".tmp"
+                    with open(tmp_path, "w", encoding="utf-8") as f:
+                        f.writelines(new_lines)
+                    os.replace(tmp_path, ticket_path)
+                    self.signals.log.emit(
+                        f"  [CLEANUP-5] repairTicket_pre.txt: {modified_count} line(s) modified."
+                    )
         except Exception as e:
             self.signals.log.emit(
                 f"  [WARN] Error modifying repairTicket_pre.txt: {e}"
             )
 
-    def post_classify_cleanup(self, folder, passed_refdes):
+    def post_classify_cleanup(self, folder, passed_refdes, dry_dest_folder=None, backup_dir=None):
         """Orchestrate post-classification cleanup for all PASS components."""
         if not passed_refdes:
             return
@@ -2059,14 +2207,16 @@ class DefectDetectionUI(QMainWindow):
         if not passed_lower:
             return
 
+        mode_tag = "🧪 [DRY-RUN CLEANUP]" if dry_dest_folder else "🧹 [POST-CLEANUP]"
+        dest_tag = f" -> working_dir ({os.path.basename(dry_dest_folder)})" if dry_dest_folder else ""
         self.signals.log.emit(
-            f"🧹 [POST-CLEANUP] Cleaning files for {len(passed_lower)} passed refdes: {', '.join(sorted(passed_lower))}"
+            f"{mode_tag} Cleaning files for {len(passed_lower)} passed refdes: {', '.join(sorted(passed_lower))}{dest_tag}"
         )
-        self.prune_airesult_json(folder, passed_lower)
-        self.zero_errcode_in_rep(folder, passed_lower)
-        self.remove_from_3d_info(folder, passed_lower)
-        self.remove_from_3d_rep(folder, passed_lower)
-        self.modify_repair_ticket(folder, passed_lower)
+        self.prune_airesult_json(folder, passed_lower, dry_dest_folder=dry_dest_folder, backup_dir=backup_dir)
+        self.zero_errcode_in_rep(folder, passed_lower, dry_dest_folder=dry_dest_folder, backup_dir=backup_dir)
+        self.remove_from_3d_info(folder, passed_lower, dry_dest_folder=dry_dest_folder, backup_dir=backup_dir)
+        self.remove_from_3d_rep(folder, passed_lower, dry_dest_folder=dry_dest_folder, backup_dir=backup_dir)
+        self.modify_repair_ticket(folder, passed_lower, dry_dest_folder=dry_dest_folder, backup_dir=backup_dir)
 
     def read_summary_config_safe(self, summary_ini):
         """Safely read an INI file, auto-repairing or filtering any malformed lines if needed."""
@@ -2528,11 +2678,11 @@ class DefectDetectionUI(QMainWindow):
         self.settings["dry_run"] = checked
         if checked:
             self.signals.log.emit(
-                "[MODE] Dry-Run Mode ENABLED: Folders will be copied to working_dir and analyzed there."
+                "[MODE] Dry-Run Mode ENABLED: Operating directly on original folder (read-only). No images are moved, copied, or deleted; modified report/ticket files and yoloAI.json will be saved to working_dir."
             )
         else:
             self.signals.log.emit(
-                "[MODE] Dry-Run Mode DISABLED: Analysis will run directly on original machine folders."
+                "[MODE] Dry-Run Mode DISABLED: PASS images/companions and pre-edit original files will be moved/backed up to output_storage, and cleanups will run on original machine folders."
             )
 
     def start_process(self):
@@ -2639,23 +2789,14 @@ class DefectDetectionUI(QMainWindow):
                     if not self.wait_before_process(1):
                         continue
 
-                    # If Dry-Run mode is on, copy the entire machine folder to working_dir and work there
+                    # In both modes, operate directly inside the original machine folder to eliminate slow folder copies.
+                    # In Dry-Run mode, all original files and images remain untouched; only modified report/ticket files
+                    # and yoloAI.json are saved to working_dir/<folder_name>.
+                    target_folder = folder
                     if is_dry:
-                        dest_folder = os.path.join(
-                            self.WORKING_DIR, os.path.basename(folder)
-                        )
                         self.signals.log.emit(
-                            f"🧪 [DRY-RUN] Copying original folder to working_dir: {os.path.basename(folder)}"
+                            f"🧪 [DRY-RUN] Operating directly in original folder: {os.path.basename(folder)} (Working dir: {dry_dest_folder})"
                         )
-                        ok = self.copy_and_verify(folder, dest_folder)
-                        if not ok:
-                            self.signals.log.emit(
-                                f"Skipping processing for {os.path.basename(folder)} due to copy/verify failure in dry-run."
-                            )
-                            continue
-                        target_folder = dest_folder
-                    else:
-                        target_folder = folder
 
                     txt_path = os.path.join(target_folder, "3D_rep.txt")
                     if not os.path.isfile(txt_path):
@@ -2829,20 +2970,21 @@ class DefectDetectionUI(QMainWindow):
         start_time = datetime.now()
         folder_start_time = datetime.now()
         machine_folder_name = os.path.basename(folder)
+        is_dry = getattr(self, "DRY_RUN", False)
+        dry_dest_folder = (
+            os.path.join(self.WORKING_DIR, machine_folder_name)
+            if is_dry and getattr(self, "WORKING_DIR", "")
+            else None
+        )
         output_storage_base = (
             getattr(self, "OUTPUT_STORAGE", "")
             or r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Temporary Test result"
         )
         output_subdir = os.path.join(output_storage_base, machine_folder_name)
-        try:
-            os.makedirs(output_subdir, exist_ok=True)
-        except Exception as e:
-            self.signals.log.emit(
-                f"[WARN] Failed to create output directory {output_subdir}: {e}"
-            )
 
         self.signals.log.emit(f"Processing folder: {machine_folder_name}")
-        self.signals.log.emit(f"Storage destination: {output_subdir}")
+        if not is_dry:
+            self.signals.log.emit(f"Storage destination: {output_subdir}")
 
         serial_map = self.extract_barcode_from_json(folder)
 
@@ -3114,57 +3256,27 @@ class DefectDetectionUI(QMainWindow):
 
                         new_filename = f"{os.path.splitext(img_file)[0]}_{class_name_for_filename_suffix}.png"
 
-                        # Copy/save classified image into machine output folder under OUTPUT_STORAGE (Temporary Test result)
-                        if output_subdir:
-                            try:
-                                dest_classified_path = os.path.join(
-                                    output_subdir, new_filename
-                                )
-                                saved = False
-                                try:
-                                    from PIL import Image
-
-                                    with Image.open(img_path) as im:
-                                        im.save(dest_classified_path)
-                                    saved = True
-                                except Exception:
-                                    pass
-
-                                if not saved:
-                                    try:
-                                        from PyQt5.QtGui import QImage
-
-                                        qimg = QImage(img_path)
-                                        if not qimg.isNull():
-                                            qimg.save(dest_classified_path)
-                                            saved = True
-                                    except Exception:
-                                        pass
-
-                                if not saved:
-                                    shutil.copy2(img_path, dest_classified_path)
-                                self.signals.log.emit(
-                                    f"Saved classified image to {dest_classified_path}"
-                                )
-                            except Exception as e:
-                                self.signals.log.emit(
-                                    f"[WARN] Failed to save classified image {new_filename} to {output_subdir}: {e}"
-                                )
-
                         if class_name.lower() == "falsecall":
                             result_status = "PASS"
                             falsecall_count += 1
                             if refdes:
                                 passed_refdes.add(refdes.lower())
-                            # Automatically delete the PASS image and companion/follower images or .pgm files with matching refdes
+                            # In Real Run: move the PASS image and companion/follower images or .pgm files to output_storage
+                            # In Dry Run: leave all images untouched
                             self.delete_pass_component_files(
-                                folder, img_path, refdes
+                                folder,
+                                img_path,
+                                refdes,
+                                is_dry_run=is_dry,
+                                dry_dest_folder=dry_dest_folder,
+                                output_subdir=output_subdir,
                             )
                         else:
                             result_status = "FAIL"
                             if class_name.lower() == "unknown":
                                 total_unknown += 1
-                                self.save_unknown_image(img_path, model_filename)
+                                if not is_dry:
+                                    self.save_unknown_image(img_path, model_filename)
                             elif class_name.lower() == "truecall":
                                 truecall_count += 1
 
@@ -3239,8 +3351,14 @@ class DefectDetectionUI(QMainWindow):
 
                         self.signals.log.emit(traceback.format_exc())
 
-                # Post-classification cleanup on machine folder for PASS components
-                self.post_classify_cleanup(folder, passed_refdes)
+                # Post-classification cleanup on machine folder (after backing up originals to output_storage in Real Run;
+                # or selective copies to working_dir in Dry Run) for PASS components
+                self.post_classify_cleanup(
+                    folder,
+                    passed_refdes,
+                    dry_dest_folder=dry_dest_folder if is_dry else None,
+                    backup_dir=output_subdir if not is_dry else None,
+                )
 
                 end_time = datetime.now()
                 final_result = (
@@ -3351,9 +3469,10 @@ class DefectDetectionUI(QMainWindow):
                         f"Failed to update summary.ini for {serial_number}: {e}"
                     )
 
-            # Write yoloAI.json directly in the machine folder to mark it as processed
+            # Write yoloAI.json: directly in machine folder for production, or in working_dir for dry-run
+            target_json_folder = dry_dest_folder if (is_dry and dry_dest_folder) else folder
             self.write_yolo_ai_json(
-                folder=folder,
+                folder=target_json_folder,
                 board_code=board_code,
                 model_filename=model_filename,
                 serial_number=serial_number,
@@ -3393,38 +3512,38 @@ class DefectDetectionUI(QMainWindow):
             return
 
         try:
-            from vitrox_automation import ViTroxAutomation, extract_folder_barcodes
+            from vitrox_automation import (
+                ViTroxAutomation,
+                extract_folder_barcodes,
+                is_placeholder_barcode,
+            )
 
             barcodes = extract_folder_barcodes(folder)
 
+            def _add_fallback_board(val):
+                bc = str(val or "").strip()
+                if not bc or is_placeholder_barcode(bc):
+                    return
+                if bc not in barcodes["board_barcodes"]:
+                    barcodes["board_barcodes"].append(bc)
+                if not barcodes.get("primary_barcode") or is_placeholder_barcode(barcodes.get("primary_barcode")):
+                    barcodes["primary_barcode"] = bc
+
             if fallback_barcode:
-                fb = str(fallback_barcode).strip()
-                if fb and not barcodes.get("primary_barcode"):
-                    barcodes["primary_barcode"] = fb
-                if fb and not barcodes.get("panel_barcode"):
-                    barcodes["panel_barcode"] = fb
+                _add_fallback_board(fallback_barcode)
 
-            # Fallback to last processed serial if needed
-            if not barcodes.get("primary_barcode") and hasattr(self, "last_processed_serial"):
-                barcodes["primary_barcode"] = self.last_processed_serial
-                if not barcodes.get("panel_barcode"):
-                    barcodes["panel_barcode"] = self.last_processed_serial
-
-            # Fallback to extract_barcode_from_json
-            if not barcodes.get("primary_barcode"):
+            # Fallback to extract_barcode_from_json if no real barcode was found yet
+            if not barcodes.get("primary_barcode") or is_placeholder_barcode(barcodes.get("primary_barcode")):
                 json_serials = self.extract_barcode_from_json(folder)
                 if json_serials:
-                    first_bc = list(json_serials.values())[0].get("barcode", "")
-                    if first_bc:
-                        barcodes["primary_barcode"] = first_bc
-                        if not barcodes.get("panel_barcode"):
-                            barcodes["panel_barcode"] = first_bc
+                    for info in json_serials.values():
+                        _add_fallback_board((info or {}).get("barcode", ""))
 
-            # If still no barcode found, request input from user so paste can proceed
-            if not barcodes.get("primary_barcode"):
+            # If still no usable barcode found, request input from user so paste can proceed
+            if not barcodes.get("primary_barcode") or is_placeholder_barcode(barcodes.get("primary_barcode")):
                 folder_name = os.path.basename(folder)
                 self.signals.log.emit(
-                    f"[ViTrox Automation] No barcode found in {folder_name}. Requesting user input..."
+                    f"[ViTrox Automation] No valid barcode found in {folder_name}. Requesting user input..."
                 )
                 self.barcode_event.clear()
                 self.signals.request_barcode.emit(
@@ -3436,9 +3555,19 @@ class DefectDetectionUI(QMainWindow):
                     user_barcode, ok = self.barcode_result
                     if ok and user_barcode:
                         user_bc = user_barcode.strip()
-                        barcodes["primary_barcode"] = user_bc
-                        if not barcodes.get("panel_barcode"):
-                            barcodes["panel_barcode"] = user_bc
+                        if user_bc:
+                            barcodes["primary_barcode"] = user_bc
+                            if user_bc not in barcodes["board_barcodes"]:
+                                barcodes["board_barcodes"].append(user_bc)
+                            if not barcodes.get("panel_barcode") or is_placeholder_barcode(barcodes.get("panel_barcode")):
+                                barcodes["panel_barcode"] = user_bc
+
+            self.signals.log.emit(
+                f"[ViTrox Automation] Extracted barcodes for {os.path.basename(folder)} | "
+                f"panel='{barcodes.get('panel_barcode', '')}', "
+                f"boards={barcodes.get('board_barcodes', [])[:3]}, "
+                f"sources={barcodes.get('sources_found', [])}"
+            )
 
             paster = ViTroxAutomation(
                 window_title=self.settings.get(
@@ -3446,8 +3575,7 @@ class DefectDetectionUI(QMainWindow):
                 ),
                 barcode_mode=self.settings.get("vitrox_barcode_mode", "Auto"),
                 press_enter=self.settings.get("vitrox_press_enter", True),
-                click_ok=self.settings.get("vitrox_click_ok", False),
-                bring_to_front=self.settings.get("vitrox_bring_to_front", True),
+                space_handling=self.settings.get("vitrox_space_handling", "none"),
                 log_callback=self.signals.log.emit,
             )
             paster.paste_barcode_async(barcodes)

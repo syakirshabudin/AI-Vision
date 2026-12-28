@@ -1,0 +1,677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>YOLO Good Sample - Labelling Image Collection Analytics</title>
+<style>
+:root{
+  --bg:#f5f8fc;
+  --bg2:#ffffff;
+  --panel:#ffffff;
+  --panel2:#f8fbff;
+  --line:#dbe5f2;
+  --line2:#edf2f8;
+  --text:#071b3a;
+  --muted:#60728f;
+  --green:#18b65c;
+  --orange:#ff9800;
+  --blue:#1f78ff;
+  --cyan:#00a9d6;
+  --red:#ff3b4f;
+  --yellow:#f6b100;
+  --purple:#6956d9;
+  --shadow:0 10px 28px rgba(16,43,84,.08);
+  --radius:14px;
+  --gap:14px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{width:100%;max-width:100%;overflow-x:hidden}
+body{
+  margin:0;
+  background:
+    radial-gradient(circle at 12% 8%, rgba(31,120,255,.08), transparent 28%),
+    radial-gradient(circle at 88% 18%, rgba(24,182,92,.07), transparent 30%),
+    linear-gradient(135deg,#ffffff,#f4f7fb 45%,#eef4fb);
+  font-family:Segoe UI,Arial,sans-serif;
+  color:var(--text);
+}
+.wrapper{
+  width:100%;
+  max-width:1920px;
+  margin:0 auto;
+  padding:18px 24px 14px;
+}
+.top{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:flex-start;
+  gap:16px;
+  margin-bottom:12px;
+}
+.title{display:flex;align-items:flex-start;gap:14px;min-width:0}
+.title::before{
+  content:"▣";
+  width:42px;height:42px;border-radius:10px;
+  display:flex;align-items:center;justify-content:center;
+  background:linear-gradient(135deg,#1f78ff,#5aa2ff);
+  color:#fff;font-size:22px;font-weight:900;
+  box-shadow:0 8px 20px rgba(31,120,255,.22);
+  flex:0 0 auto;
+}
+.title h1{margin:0;font-size:27px;letter-spacing:.2px;color:#071b3a;line-height:1.05}
+.title p{margin:6px 0 0;color:#38506f;font-size:13px}
+.status{
+  display:flex;align-items:center;gap:9px;
+  background:#f3fff8;border:1px solid #bfe9d0;border-radius:999px;
+  padding:8px 13px;font-size:11px;font-weight:900;color:#092d18;
+  box-shadow:0 4px 14px rgba(24,182,92,.10);
+}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 12px rgba(24,182,92,.55)}
+.panel{
+  background:rgba(255,255,255,.94);
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+}
+.controls{
+  display:grid;
+  grid-template-columns:1.35fr .85fr .85fr .85fr 1fr 1fr 1fr auto;
+  gap:12px;
+  padding:14px 16px;
+  margin-bottom:var(--gap);
+  align-items:end;
+}
+.field label{
+  display:block;font-size:10px;color:#243a59;text-transform:uppercase;font-weight:900;margin-bottom:6px;letter-spacing:.2px
+}
+.field input,.field select{
+  width:100%;height:38px;border-radius:8px;border:1px solid #cfdbe9;background:#fff;color:var(--text);
+  padding:8px 10px;outline:none;font-weight:700;box-shadow:inset 0 1px 2px rgba(20,40,70,.04)
+}
+.field input:focus,.field select:focus,.progressToolbar input:focus,.progressToolbar select:focus,.miniControls select:focus{border-color:#1f78ff;box-shadow:0 0 0 3px rgba(31,120,255,.12)}
+.sourceBox{
+  height:38px;border-radius:8px;border:1px solid #cfdbe9;background:#fff;padding:10px 12px;color:#079447;
+  font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+.btn{
+  height:38px;border:0;border-radius:9px;background:linear-gradient(135deg,#1f78ff,#0c63df);
+  font-weight:900;color:#fff;padding:0 18px;cursor:pointer;box-shadow:0 8px 18px rgba(31,120,255,.20)
+}
+.btn:hover{filter:brightness(1.04)}
+.hint{grid-column:1/-1;font-size:11px;color:var(--muted)}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--gap);margin-bottom:var(--gap)}
+.kpi{padding:15px 14px;min-height:92px;display:flex;gap:13px;align-items:center;overflow:hidden}
+.ico{
+  width:50px;height:50px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  border:0;color:#fff;background:linear-gradient(135deg,#1f78ff,#5aa2ff);font-size:21px;box-shadow:0 8px 18px rgba(31,120,255,.18);flex:0 0 auto
+}
+.kpi .label{font-size:10px;color:#253b5b;text-transform:uppercase;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .value{font-size:27px;font-weight:900;margin-top:4px;line-height:1;color:#071b3a}
+.kpi .sub{font-size:10px;color:var(--muted);margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gap);margin-bottom:var(--gap)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap);margin-bottom:var(--gap)}
+.card{padding:16px;min-width:0;display:flex;flex-direction:column}
+.cardHead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;min-height:32px}
+.card h2{font-size:15px;margin:0;color:#071b3a;letter-spacing:.1px}
+.miniControls{display:flex;gap:8px;align-items:center;flex-wrap:nowrap}
+.miniControls label{font-size:11px;color:var(--muted);font-weight:900}
+.miniControls select{height:30px;border-radius:7px;border:1px solid #cfdbe9;background:#fff;color:var(--text);padding:4px 10px;font-weight:700;min-width:180px}
+.chart{height:318px;position:relative;width:100%;min-width:0;flex:1}
+.chart.sm{height:250px;flex:0 0 auto}
+.foot{font-size:11px;color:var(--muted);margin-top:9px}.empty{height:180px;border:1px dashed #c6d4e7;border-radius:12px;color:var(--muted);display:flex;align-items:center;justify-content:center;text-align:center;background:#fbfdff}.tableWrap{overflow:auto;max-height:260px;border:1px solid #e0e8f3;border-radius:10px}table{width:100%;border-collapse:collapse;min-width:760px}th,td{padding:9px 10px;border-bottom:1px solid #edf2f8;font-size:12px;text-align:left}th{position:sticky;top:0;background:#f7faff;color:#314763;text-transform:uppercase;font-size:10px}.trendUp{color:#e12537;font-weight:900}.trendDown{color:#0b9d4a;font-weight:900}.pill{display:inline-block;padding:5px 10px;border-radius:999px;font-size:10px;font-weight:900;white-space:nowrap}.good{background:#e9fff1;color:#0d9044;border:1px solid #b7ebc9}.bad{background:#fff5e4;color:#c36a00;border:1px solid #ffe0ad}
+.progressWrap{overflow:auto;max-height:360px;border:1px solid #e0e8f3;border-radius:12px;background:#fff;min-height:360px}
+.progressItem{display:grid;grid-template-columns:minmax(240px,1.05fr) minmax(270px,1.55fr) 150px 130px;gap:14px;align-items:center;padding:12px 14px;border-bottom:1px solid #edf2f8;min-width:760px}.progressItem:last-child{border-bottom:none}.projName{font-weight:900;color:#071b3a;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.projMeta{font-size:10px;color:#60728f;margin-top:4px}.segBar{display:flex;gap:6px;align-items:center;min-width:0}.seg{width:18px;height:18px;border-radius:4px;background:#fff;border:1px solid #c7d2e3;box-shadow:inset 0 1px 2px rgba(20,40,70,.06)}.seg.done{background:linear-gradient(180deg,#32d46f,#13aa52);border-color:#16b85a;box-shadow:0 0 8px rgba(24,182,92,.18)}.progressText{font-weight:900;color:#071b3a;font-size:13px;margin-left:6px;white-space:nowrap}.remaining{font-size:12px;color:#213a5e;font-weight:800;white-space:nowrap}.statusReady{background:#e8fff0;color:#07863c;border:1px solid #aae8c0}.statusProg{background:#fff8e5;color:#b77400;border:1px solid #ffe0a4}.statusNeed{background:#fff1f3;color:#e12537;border:1px solid #ffc5cc}.progressToolbar{display:flex;gap:8px;align-items:center;justify-content:flex-end;flex-wrap:wrap}.progressToolbar label{font-size:11px;color:var(--muted);font-weight:900}.progressToolbar select,.progressToolbar input{height:30px;border-radius:7px;border:1px solid #cfdbe9;background:#fff;color:var(--text);padding:4px 9px;font-weight:700}.progressToolbar input{min-width:230px}.progressToolbar input::placeholder{color:#8494aa}.progressHeaderNote{font-size:11px;color:var(--muted);font-weight:700;margin-left:6px}
+
+.readinessPanel{padding:16px;margin-bottom:var(--gap)}
+.readinessHead{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px}
+.readinessHead h2{font-size:15px;margin:0;color:#071b3a}
+.readinessHead p{margin:5px 0 0;font-size:11px;color:var(--muted)}
+.readinessTotal{font-size:12px;font-weight:900;color:#071b3a;background:#f2f7ff;border:1px solid #d6e4f7;padding:8px 12px;border-radius:999px;white-space:nowrap}
+.readinessGrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.readinessBand{border:1px solid var(--line);border-radius:12px;padding:13px;background:#fff;min-width:0}
+.readinessBand .bandTop{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.readinessBand .bandLabel{font-size:11px;font-weight:900;color:#071b3a}
+.readinessBand .bandQty{font-size:23px;font-weight:900;line-height:1}
+.readinessBand .bandSub{font-size:10px;color:var(--muted);margin-top:5px}
+.readinessBand .bandTrack{height:9px;background:#edf2f8;border-radius:999px;overflow:hidden;margin-top:10px}
+.readinessBand .bandFill{height:100%;border-radius:999px}
+.readinessBand.complete{border-color:#b9e9ca;background:#f3fff7}.readinessBand.complete .bandQty{color:#079447}.readinessBand.complete .bandFill{background:#18b65c}
+.readinessBand.near{border-color:#bed8ff;background:#f4f8ff}.readinessBand.near .bandQty{color:#1f78ff}.readinessBand.near .bandFill{background:#1f78ff}
+.readinessBand.mid{border-color:#ffe0a4;background:#fffbef}.readinessBand.mid .bandQty{color:#c57b00}.readinessBand.mid .bandFill{background:#f6b100}
+.readinessBand.start{border-color:#ffd0a8;background:#fff7ef}.readinessBand.start .bandQty{color:#e87500}.readinessBand.start .bandFill{background:#ff9800}
+.readinessBand.zero{border-color:#ffc5cc;background:#fff5f6}.readinessBand.zero .bandQty{color:#e12537}.readinessBand.zero .bandFill{background:#ff3b4f}
+.analysisNote{margin-top:13px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.analysisInsight{border:1px solid #dbe5f2;border-radius:10px;padding:11px 12px;background:#fbfdff}
+.analysisInsight .insightTitle{font-size:10px;text-transform:uppercase;font-weight:900;color:#38506f}
+.analysisInsight .insightValue{font-size:14px;font-weight:900;color:#071b3a;margin-top:4px}
+.analysisInsight .insightText{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.35}
+
+.footer{text-align:center;color:var(--muted);font-size:11px;padding:12px}
+canvas{width:100%!important;height:100%!important;max-width:100%;display:block}
+img,svg{max-width:100%}
+#machineBars,#customerBars{padding:6px 0 0;min-height:250px}
+@media(max-width:1500px){.controls{grid-template-columns:repeat(4,minmax(0,1fr))}.controls .btn{width:100%}.kpis{grid-template-columns:repeat(5,minmax(0,1fr))}.readinessGrid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:1200px){.grid2,.grid3{grid-template-columns:1fr}.chart{height:300px}.progressItem{grid-template-columns:1fr;min-width:0}.progressWrap{min-height:300px}.seg{width:15px;height:15px}.progressToolbar{justify-content:flex-start}.progressToolbar input{min-width:180px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.readinessGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.analysisNote{grid-template-columns:1fr}}
+@media(max-width:760px){.wrapper{padding:12px}.top{grid-template-columns:1fr}.title h1{font-size:20px}.title::before{width:34px;height:34px}.kpis{grid-template-columns:1fr 1fr}.controls{grid-template-columns:1fr}.cardHead{align-items:flex-start;flex-direction:column}.chart{height:270px}.progressToolbar input{width:100%;min-width:0}.miniControls{width:100%}.miniControls select{width:100%;min-width:0}.readinessGrid{grid-template-columns:1fr}.readinessHead{flex-direction:column}.readinessTotal{white-space:normal}}
+</style>
+</head>
+<body>
+<div class="wrapper">
+  <div class="top">
+    <div class="title">
+      <h1>YOLO GOOD SAMPLE – LABELLING IMAGE COLLECTION ANALYTICS</h1>
+      <p>Management view for project completion, incomplete trend, and LIVE MES-TIS action / remark issues by FolderCreationTime.</p>
+    </div>
+    <div><div class="status"><span class="dot"></span><span id="dataStatus">WAITING DATA</span></div><div class="foot" id="lastUpdated" style="text-align:right;margin-top:6px"></div></div>
+  </div>
+
+  <div class="panel controls">
+    <div class="field"><label>CSV Data Source (From Config.ini)</label><div class="sourceBox" id="csvSource">/project_dashboard_result.csv</div></div>
+    <div class="field"><label>Start Date</label><input id="startDate" type="date"></div>
+    <div class="field"><label>End Date</label><input id="endDate" type="date"></div>
+    <div class="field"><label>Trend View</label><select id="trendView"><option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option></select></div>
+    <div class="field"><label>Machine</label><select id="machineFilter"><option value="">All</option></select></div>
+    <div class="field"><label>Customer</label><select id="customerFilter"><option value="">All</option></select></div>
+    <div class="field"><label>Action / Remark</label><select id="actionFilter"><option value="">All</option></select></div>
+    <button class="btn" onclick="applyFilters()">Refresh</button>
+    <div class="hint">Auto-loads <b>project_dashboard_result.csv</b> from Python server using Config.ini path. Trend is grouped by <b>FolderCreationTime</b>.</div>
+  </div>
+
+  <div class="kpis">
+    <div class="panel kpi"><div class="ico">⌘</div><div><div class="label">Total Projects</div><div class="value" id="kTotalProjects">0</div><div class="sub">Unique Machine + Project</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#18b65c,#43d77d)">✓</div><div><div class="label">Complete Projects</div><div class="value" id="kCompleted">0</div><div class="sub">10 or more PASS boards</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#1f78ff,#61a6ff)">9</div><div><div class="label">Near Ready</div><div class="value" id="kPass79">0</div><div class="sub">7–9 PASS boards</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#f6b100,#ffd052)">6</div><div><div class="label">In Progress</div><div class="value" id="kPass46">0</div><div class="sub">4–6 PASS boards</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#ff9800,#ffb54a)">3</div><div><div class="label">Started</div><div class="value" id="kPass13">0</div><div class="sub">1–3 PASS boards</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#ff3b4f,#ff7785)">0</div><div><div class="label">No PASS Yet</div><div class="value" id="kPass0">0</div><div class="sub">0 PASS • no folder required</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#6956d9,#9c8cff)">%</div><div><div class="label">Completion %</div><div class="value" id="kCompletionRate">0%</div><div class="sub">Complete / Total projects</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#00a9d6,#40d8f7)">▦</div><div><div class="label">Total Boards</div><div class="value" id="kBoards">0</div><div class="sub">MES-TIS process rows</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#17be64,#4eee8d)">▣</div><div><div class="label">Total Images</div><div class="value" id="kImages">0</div><div class="sub">Copied GOOD images</div></div></div>
+    <div class="panel kpi"><div class="ico" style="background:linear-gradient(135deg,#248dec,#52afff)">▰</div><div><div class="label">Dataset Ready</div><div class="value" id="kDatasetReady">0%</div><div class="sub">Projects reaching target</div></div></div>
+  </div>
+
+  <div class="panel readinessPanel">
+    <div class="readinessHead">
+      <div>
+        <h2>PROJECT READINESS DISTRIBUTION</h2>
+        <p>Separates incomplete projects by actual PASS-board progress. Projects with 0 PASS are tracked in analytics but do not require a physical project folder.</p>
+      </div>
+      <div class="readinessTotal" id="readinessPhysicalFolders">Physical folders expected: 0</div>
+    </div>
+    <div class="readinessGrid" id="readinessGrid"></div>
+    <div class="analysisNote" id="analysisInsights"></div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel card">
+      <div class="cardHead"><h2>1. Project Readiness Trend by PASS Range (Qty)</h2></div>
+      <div class="chart"><canvas id="projectTrend"></canvas></div>
+      <div class="foot">Shows Complete, 7–9, 4–6, 1–3 and 0 PASS project quantity by selected Daily / Weekly / Monthly view.</div>
+    </div>
+    <div class="panel card">
+      <div class="cardHead"><h2>2. LIVE TIS Action / Remark Trend (Qty)</h2><div class="miniControls"><label>Action</label><select id="trendAction" onchange="renderAll()"><option value="">All</option></select></div></div>
+      <div class="chart"><canvas id="actionTrend"></canvas></div>
+      <div class="foot">Shows Action / Remark quantity trend based on FolderCreationTime.</div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="panel card">
+      <div class="cardHead">
+        <h2>3. 🟢 READY PROJECTS (10 GOOD Boards)</h2>
+        <div class="progressToolbar">
+          <label>Search</label>
+          <input id="readyProjectSearch" type="text" placeholder="Search project / machine / customer" oninput="debounceRender()">
+          <label>Sort</label>
+          <select id="readyProjectSort" onchange="renderAll()">
+            <option value="latest">Latest Scan</option>
+            <option value="project">Project Name</option>
+            <option value="highest">Highest Progress</option>
+          </select>
+        </div>
+      </div>
+      <div class="progressWrap" id="readyProjectList"></div>
+      <div class="foot">Shows only READY projects that have reached the 10 GOOD boards target.</div>
+    </div>
+    <div class="panel card">
+      <div class="cardHead">
+        <h2>4. 🔴 PROJECTS NEED ATTENTION</h2>
+        <div class="progressToolbar">
+          <label>Search</label>
+          <input id="attentionProjectSearch" type="text" placeholder="Search project / machine / customer" oninput="debounceRender()">
+          <label>Sort</label>
+          <select id="attentionProjectSort" onchange="renderAll()">
+            <option value="highest" selected>Highest Progress</option>
+            <option value="lowest">Lowest Progress</option>
+            <option value="remaining">Highest Remaining</option>
+            <option value="latest">Latest Scan</option>
+            <option value="project">Project Name</option>
+          </select>
+        </div>
+      </div>
+      <div class="progressWrap" id="attentionProjectList"></div>
+      <div class="foot">Shows only projects with 1–9 PASS boards. Projects with 0 PASS remain visible in the readiness analysis but do not require a physical folder.</div>
+    </div>
+  </div>
+
+  <div class="grid3">
+    <div class="panel card"><h2>5. Machine Performance (Images)</h2><div id="machineBars"></div></div>
+    <div class="panel card"><h2>6. Customer Analysis (Images)</h2><div id="customerBars"></div></div>
+    <div class="panel card"><h2>7. Dataset Growth (Images)</h2><div class="chart sm"><canvas id="imageTrend"></canvas></div></div>
+  </div>
+
+  <div class="footer">Labelling_Image_Collection_Analytics.html • Simple management trend dashboard • FolderCreationTime based</div>
+</div>
+
+<script>
+const BOARD_TARGET=10;
+const CSV_URL='/project_dashboard_result.csv';
+const colors=['#1f78ff','#18b65c','#ff3b4f','#ffd166','#6956d9','#1f78ff','#ff9800','#e879f9','#6ee7b7','#f472b6'];
+const actionColorMap={
+  'INVALID BARCODE':'#ff3b4f',
+  'PASS':'#18b65c',
+  'NO COMPONENT IMAGE FOLDER':'#ff9800',
+  'NO COMPONENT IMAGE':'#ff9800',
+  'NO COMPONENT IMAGES FOLDER':'#ff9800',
+  'TIS NOT FOUND':'#ffd166',
+  'TIS PASS TIME MISMATCH NO COPY':'#6956d9',
+  'NO COPY':'#1f78ff'
+};
+function actionColor(action,index=0){
+  const key=String(action||'').trim().toUpperCase().replaceAll('_',' ');
+  return actionColorMap[key] || colors[index%colors.length];
+}
+let allRows=[], filteredRows=[];
+let lastCsvText='', lastCsvLoadedAt=0, cachedProjects=null;
+let resizeTimer=null, renderTimer=null;
+function debounceRender(){clearTimeout(renderTimer);renderTimer=setTimeout(renderAll,180)}
+function prepareRow(r){
+  const d=rowDate(r);
+  return Object.assign(r,{
+    _date:d,
+    _ymd:d?ymd(d):'',
+    _machine:machineOf(r),
+    _project:projectOf(r),
+    _customer:customerOf(r),
+    _action:actionOf(r),
+    _images:imagesOf(r),
+    _pass:passLike(r),
+    _projectPassBoards:num(firstVal(r,['ProjectPassBoards','PassBoards','CompleteBoards'])),
+    _projectPassBoardsRaw:firstVal(r,['ProjectPassBoards','PassBoards','CompleteBoards']),
+    _projectBoardTarget:num(firstVal(r,['ProjectBoardTarget','BoardTarget','TargetBoards'])),
+    _projectStatus:firstVal(r,['ProjectStatus','STATUS','Status']).trim().toUpperCase()
+  });
+}
+
+function parseCSV(text){const rows=[];let row=[],cell='',q=false;for(let i=0;i<text.length;i++){const c=text[i],n=text[i+1];if(c==='"'&&q&&n==='"'){cell+='"';i++;continue}if(c==='"'){q=!q;continue}if(c===','&&!q){row.push(cell);cell='';continue}if((c==='\n'||c==='\r')&&!q){if(c==='\r'&&n==='\n')i++;row.push(cell);if(row.some(x=>x!==''))rows.push(row);row=[];cell='';continue}cell+=c}row.push(cell);if(row.some(x=>x!==''))rows.push(row);if(rows.length<2)return[];const h=rows[0].map(x=>x.trim().replace(/^\uFEFF/,''));return rows.slice(1).map(r=>{const o={};h.forEach((k,i)=>o[k]=(r[i]||'').trim());return o})}
+function num(v){const n=parseFloat(String(v||'').replace(/,/g,''));return isNaN(n)?0:n}
+function fmt(n){return Math.round(Number(n)||0).toLocaleString()}
+function escapeHtml(s){return String(s??'').replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]))}
+function jsAttr(s){return String(s??'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'&quot;')}
+function shortText(s,n){s=String(s||'');return s.length>n?s.slice(0,n-1)+'…':s}
+function setText(id,v){document.getElementById(id).textContent=v}
+function setStatus(text,ok=true){document.getElementById('dataStatus').textContent=text;document.querySelector('.dot').style.background=ok?'var(--green)':'var(--red)'}
+function firstVal(r,keys){for(const k of keys){if(r[k]&&String(r[k]).trim())return String(r[k]).trim()}return''}
+function parseDateAny(v){v=String(v||'').trim();if(!v)return null;let m=v.match(/(20\d{2})[-\/](\d{1,2})[-\/](\d{1,2})(?:[ T]+(\d{1,2}):(\d{2}))?/);if(m)return new Date(+m[1],+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0));m=v.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](20\d{2})(?:\s+(\d{1,2}):(\d{2}))?/);if(m)return new Date(+m[3],+m[1]-1,+m[2],+(m[4]||0),+(m[5]||0));m=v.match(/(20\d{2})(\d{2})(\d{2})(\d{2})?(\d{2})?/);if(m)return new Date(+m[1],+m[2]-1,+m[3],+(m[4]||0),+(m[5]||0));return null}
+function rowDate(r){return r._date!==undefined?r._date:parseDateAny(firstVal(r,['FolderCreationTime','FolderCreatedTime','CreationTime','FolderModifiedTime','ScanTime','FolderDateTime','Date','CreatedAt']))}
+function ymd(d){return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`}
+function periodKey(d,mode){if(!d)return'UNKNOWN';if(mode==='month')return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;if(mode==='week'){const x=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));const day=x.getUTCDay()||7;x.setUTCDate(x.getUTCDate()+4-day);const yearStart=new Date(Date.UTC(x.getUTCFullYear(),0,1));const week=Math.ceil((((x-yearStart)/86400000)+1)/7);return `${x.getUTCFullYear()}-W${String(week).padStart(2,'0')}`}return ymd(d)}
+function displayPeriod(k,mode){if(mode==='day')return k.slice(5);return k}
+function actionOf(r){return r._action!==undefined?r._action:(firstVal(r,['Action','Remark','FinalStatus','BoardResult','TestStatus','TISResult'])||'UNKNOWN')}
+function machineOf(r){return r._machine!==undefined?r._machine:(firstVal(r,['Machine','MachineName','Tester','Station'])||'UNKNOWN')}
+function projectOf(r){return r._project!==undefined?r._project:(firstVal(r,['Project','Assembly','ProjectName'])||'UNKNOWN')}
+function customerOf(r){return r._customer!==undefined?r._customer:(firstVal(r,['Customer','CustomerName'])||'UNKNOWN')}
+function imagesOf(r){return r._images!==undefined?r._images:num(firstVal(r,['CopiedImages','Images','ImageCount','TotalImages']))}
+function passLike(r){
+  if(r._pass!==undefined) return r._pass;
+  // Must match Python Live Dashboard logic: only real PASS-like statuses count.
+  // Do NOT use includes('PASS') because TIS_NOT_PASS would be wrongly counted as PASS.
+  const finalStatus = firstVal(r,['FinalStatus','BoardResult']).trim().toUpperCase();
+  const testStatus  = firstVal(r,['TestStatus','TISResult']).trim().toUpperCase();
+  const action      = actionOf(r).trim().toUpperCase();
+  const passStatuses = new Set(['PASS','P','MANUAL_JEMMS_PASS','PASS_MANUAL_JEMMS','PASS_MANUAL_VERIFIED','MANUAL PASS']);
+  if(passStatuses.has(finalStatus) || passStatuses.has(testStatus)) return true;
+  if(action === 'PASS' || action === 'PASS + COPIED' || action === 'MANUAL_JEMMS_PASS' || action === 'PASS_MANUAL_VERIFIED') return true;
+  return false;
+}
+function projectGroups(rows){const map={};rows.forEach(r=>{const k=r._machine+'|'+r._project+'|'+r._customer;if(!map[k])map[k]={machine:r._machine,project:r._project,customer:r._customer,pass:0,total:0,images:0,latest:null,period:'',sample:r,projectPassBoards:null,projectBoardTarget:null,projectStatus:''};map[k].total++;if(r._pass)map[k].pass++;map[k].images+=r._images||0;const d=r._date;if(d&&(!map[k].latest||d>map[k].latest))map[k].latest=d;const pp=r._projectPassBoards;if(pp>0||r._projectPassBoardsRaw)map[k].projectPassBoards=Math.max(map[k].projectPassBoards||0,pp);const tgt=r._projectBoardTarget;if(tgt>0)map[k].projectBoardTarget=tgt;const st=r._projectStatus;if(st)map[k].projectStatus=st;});return Object.values(map).map(g=>{const target=g.projectBoardTarget||BOARD_TARGET;const goodBoards=Math.min(target, g.projectPassBoards!==null?g.projectPassBoards:g.pass);let finalStatus='INCOMPLETE';const st=(g.projectStatus||'').toUpperCase();if(st==='COMPLETE'||st==='COMPLETED') finalStatus='COMPLETED';else if(st==='INCOMPLETE') finalStatus='INCOMPLETE';else finalStatus=goodBoards>=target?'COMPLETED':'INCOMPLETE';return {...g,target:target,goodBoards:goodBoards,remaining:Math.max(target-goodBoards,0),percent:target?Math.round(goodBoards/target*100):0,status:finalStatus};})}
+function fillSelect(id,values){const s=document.getElementById(id),cur=s.value;s.innerHTML='<option value="">All</option>'+values.map(v=>`<option>${escapeHtml(v)}</option>`).join('');s.value=cur}
+function populateFilters(){fillSelect('machineFilter',[...new Set(allRows.map(machineOf))].filter(Boolean).sort());fillSelect('customerFilter',[...new Set(allRows.map(customerOf))].filter(Boolean).sort());const actions=[...new Set(allRows.map(actionOf))].filter(Boolean).sort();fillSelect('actionFilter',actions);fillSelect('trendAction',actions);const dates=allRows.map(rowDate).filter(Boolean).sort((a,b)=>a-b);if(dates.length){document.getElementById('startDate').value=ymd(dates[0]);document.getElementById('endDate').value=ymd(dates[dates.length-1]);}}
+function applyFilters(){const sd=document.getElementById('startDate').value,ed=document.getElementById('endDate').value,mf=document.getElementById('machineFilter').value,cf=document.getElementById('customerFilter').value,af=document.getElementById('actionFilter').value;filteredRows=allRows.filter(r=>{const ds=r._ymd||'';return(!sd||!ds||ds>=sd)&&(!ed||!ds||ds<=ed)&&(!mf||r._machine===mf)&&(!cf||r._customer===cf)&&(!af||r._action===af)});cachedProjects=null;renderAll()}
+function readinessDistribution(projects){
+  const d={complete:0,pass79:0,pass46:0,pass13:0,pass0:0};
+  projects.forEach(p=>{
+    const n=Number(p.goodBoards||0);
+    const target=Number(p.target||BOARD_TARGET);
+    if(n>=target) d.complete++;
+    else if(n>=7) d.pass79++;
+    else if(n>=4) d.pass46++;
+    else if(n>=1) d.pass13++;
+    else d.pass0++;
+  });
+  d.physicalFolders=d.complete+d.pass79+d.pass46+d.pass13;
+  d.incompleteWithFolder=d.pass79+d.pass46+d.pass13;
+  d.total=d.physicalFolders+d.pass0;
+  return d;
+}
+
+function renderReadinessAnalysis(projects,d){
+  const total=Math.max(1,d.total);
+  const bands=[
+    {cls:'complete',label:'Complete',sub:'≥ 10 PASS boards',qty:d.complete},
+    {cls:'near',label:'Near Ready',sub:'7–9 PASS boards',qty:d.pass79},
+    {cls:'mid',label:'In Progress',sub:'4–6 PASS boards',qty:d.pass46},
+    {cls:'start',label:'Started',sub:'1–3 PASS boards',qty:d.pass13},
+    {cls:'zero',label:'No PASS Yet',sub:'0 PASS • no folder',qty:d.pass0}
+  ];
+  document.getElementById('readinessGrid').innerHTML=bands.map(b=>{
+    const pct=Math.round((b.qty/total)*100);
+    return `<div class="readinessBand ${b.cls}">
+      <div class="bandTop"><div class="bandLabel">${b.label}</div><div class="bandQty">${fmt(b.qty)}</div></div>
+      <div class="bandSub">${b.sub} • ${pct}% of total</div>
+      <div class="bandTrack"><div class="bandFill" style="width:${pct}%"></div></div>
+    </div>`;
+  }).join('');
+
+  document.getElementById('readinessPhysicalFolders').textContent=
+    `Physical folders expected: ${fmt(d.physicalFolders)} = Complete + 1–9 PASS`;
+
+  const nearPct=d.total?Math.round(d.pass79/d.total*100):0;
+  const noPassPct=d.total?Math.round(d.pass0/d.total*100):0;
+  const folderMatchText=d.physicalFolders===0
+    ? 'No folder-producing projects in current filter.'
+    : `${fmt(d.physicalFolders)} projects should have a machine/project folder because they have at least 1 PASS board.`;
+
+  document.getElementById('analysisInsights').innerHTML=`
+    <div class="analysisInsight">
+      <div class="insightTitle">Immediate Priority</div>
+      <div class="insightValue">${fmt(d.pass79)} near-ready project(s)</div>
+      <div class="insightText">These projects need only 1–3 additional PASS boards and should be prioritized first.</div>
+    </div>
+    <div class="analysisInsight">
+      <div class="insightTitle">Folder Validation</div>
+      <div class="insightValue">${fmt(d.physicalFolders)} expected folder(s)</div>
+      <div class="insightText">${folderMatchText}</div>
+    </div>
+    <div class="analysisInsight">
+      <div class="insightTitle">No PASS / No Folder</div>
+      <div class="insightValue">${fmt(d.pass0)} project(s) • ${noPassPct}%</div>
+      <div class="insightText">Keep these in analytics for visibility, but do not create empty project folders until the first PASS image is copied.</div>
+    </div>`;
+}
+
+function renderAll(){
+  const projects=cachedProjects||(cachedProjects=projectGroups(filteredRows));
+  const d=readinessDistribution(projects);
+  const boards=filteredRows.length;
+  const images=filteredRows.reduce((s,r)=>s+(r._images||0),0);
+  const comp=projects.length?Math.round(d.complete/projects.length*100):0;
+
+  setText('kTotalProjects',fmt(projects.length));
+  setText('kCompleted',fmt(d.complete));
+  setText('kPass79',fmt(d.pass79));
+  setText('kPass46',fmt(d.pass46));
+  setText('kPass13',fmt(d.pass13));
+  setText('kPass0',fmt(d.pass0));
+  setText('kCompletionRate',comp+'%');
+  setText('kBoards',fmt(boards));
+  setText('kImages',fmt(images));
+  setText('kDatasetReady',comp+'%');
+
+  renderReadinessAnalysis(projects,d);
+  renderProjectTrend(projects);
+  renderActionTrend();
+  renderProjectProgress(projects);
+  renderBars('machineBars',countBy(projects,'machine','images'),'machine');
+  renderBars('customerBars',countBy(projects,'customer','images'),'customer');
+  renderImageTrend();
+  setStatus(filteredRows.length?`AUTO DATA LOADED`:'NO DATA FOUND',!!filteredRows.length);
+  document.getElementById('lastUpdated').textContent='Last Updated: '+new Date().toLocaleString();
+}
+function countBy(arr,key,mode){const m={};arr.forEach(x=>{m[x[key]||'UNKNOWN']=(m[x[key]||'UNKNOWN']||0)+(mode==='images'?x.images:1)});return Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,6)}
+function renderProjectTrend(projects){
+  const mode=document.getElementById('trendView').value,m={};
+  projects.forEach(p=>{
+    if(!p.latest)return;
+    const k=periodKey(p.latest,mode);
+    if(!m[k])m[k]={complete:0,pass79:0,pass46:0,pass13:0,pass0:0};
+    const n=Number(p.goodBoards||0),target=Number(p.target||BOARD_TARGET);
+    if(n>=target)m[k].complete++;
+    else if(n>=7)m[k].pass79++;
+    else if(n>=4)m[k].pass46++;
+    else if(n>=1)m[k].pass13++;
+    else m[k].pass0++;
+  });
+  const labels=Object.keys(m).sort();
+  drawStackedBars('projectTrend',labels,[
+    {key:'complete',label:'Complete ≥10',color:'#18b65c'},
+    {key:'pass79',label:'7–9 PASS',color:'#1f78ff'},
+    {key:'pass46',label:'4–6 PASS',color:'#f6b100'},
+    {key:'pass13',label:'1–3 PASS',color:'#ff9800'},
+    {key:'pass0',label:'0 PASS',color:'#ff3b4f'}
+  ],m,'Projects',true);
+}
+function renderActionTrend(){const mode=document.getElementById('trendView').value,selected=document.getElementById('trendAction').value;const m={},totals={};filteredRows.forEach(r=>{const d=rowDate(r);if(!d)return;const k=periodKey(d,mode),a=actionOf(r);if(selected&&a!==selected)return;if(!m[k])m[k]={};m[k][a]=(m[k][a]||0)+1;totals[a]=(totals[a]||0)+1});const actions=selected?[selected]:Object.entries(totals).sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x[0]);const labels=Object.keys(m).sort();const data={};labels.forEach(k=>{data[k]={};actions.forEach(a=>data[k][a]=m[k][a]||0)});drawStackedBars('actionTrend',labels,actions.map((a,i)=>({key:a,label:a.replaceAll('_',' '),color:actionColor(a,i)})),data,'Qty',true)}
+function renderImageTrend(){const mode=document.getElementById('trendView').value,m={};filteredRows.forEach(r=>{const d=rowDate(r);if(!d)return;const k=periodKey(d,mode);m[k]=(m[k]||0)+imagesOf(r)});const labels=Object.keys(m).sort();drawLine('imageTrend',labels,labels.map(k=>m[k]),'#1f78ff','Images')}
+function filterProgressList(list, searchText){
+  const q=String(searchText||'').trim().toUpperCase();
+  if(!q) return list;
+  return list.filter(p=>[
+    p.project,p.machine,p.customer,(p.status||''),String(p.goodBoards||''),String(p.remaining||'')
+  ].join(' ').toUpperCase().includes(q));
+}
+function sortProgressList(list, sort){
+  list=[...list];
+  if(sort==='highest') list.sort((a,b)=>b.percent-a.percent||a.project.localeCompare(b.project));
+  else if(sort==='remaining') list.sort((a,b)=>b.remaining-a.remaining||a.percent-b.percent||a.project.localeCompare(b.project));
+  else if(sort==='latest') list.sort((a,b)=>(b.latest?b.latest.getTime():0)-(a.latest?a.latest.getTime():0)||a.project.localeCompare(b.project));
+  else if(sort==='project') list.sort((a,b)=>a.project.localeCompare(b.project));
+  else list.sort((a,b)=>a.percent-b.percent||b.remaining-a.remaining||a.project.localeCompare(b.project));
+  return list;
+}
+function renderProgressItems(list, targetId, emptyText){
+  list=list.slice(0,80);
+  const html=list.map(p=>{
+    const target=p.target||BOARD_TARGET;
+    const done=Math.max(0,Math.min(target,p.goodBoards||0));
+    const pct=target?Math.round(done/target*100):0;
+    const segs=Array.from({length:target},(_,i)=>`<span class="seg ${i<done?'done':''}"></span>`).join('');
+    let stat='NEED MORE IMAGES',cls='statusNeed';
+    if(p.status==='COMPLETED'||pct>=100){stat='READY';cls='statusReady'}
+    else if(pct>=80){stat='IN PROGRESS';cls='statusProg'}
+    const latest=p.latest?ymd(p.latest):'-';
+    const remaining=Math.max(target-done,0);
+    return `<div class="progressItem"><div><div class="projName" title="${escapeHtml(p.project)}">${escapeHtml(p.project)}</div><div class="projMeta">${escapeHtml(p.machine)} • ${escapeHtml(p.customer)} • Latest: ${escapeHtml(latest)}</div></div><div><div class="segBar">${segs}<span class="progressText">${fmt(done)} / ${fmt(target)} (${pct}%)</span></div></div><div class="remaining">Remaining: ${fmt(remaining)} Board${remaining==1?'':'s'}</div><div><span class="pill ${cls}">${stat}</span></div></div>`;
+  }).join('');
+  document.getElementById(targetId).innerHTML=html||`<div class="empty">${escapeHtml(emptyText)}</div>`;
+}
+function renderProjectProgress(projects){
+  const readySearch=document.getElementById('readyProjectSearch')?.value||'';
+  const attentionSearch=document.getElementById('attentionProjectSearch')?.value||'';
+  const readySort=document.getElementById('readyProjectSort')?.value||'latest';
+  const attentionSort=document.getElementById('attentionProjectSort')?.value||'highest';
+
+  const ready=sortProgressList(
+    filterProgressList(projects.filter(p=>p.status==='COMPLETED'||p.percent>=100), readySearch),
+    readySort
+  );
+  const attention=sortProgressList(
+    filterProgressList(projects.filter(p=>p.goodBoards>=1&&!(p.status==='COMPLETED'||p.percent>=100)), attentionSearch),
+    attentionSort
+  );
+
+  renderProgressItems(ready,'readyProjectList','No READY projects found');
+  renderProgressItems(attention,'attentionProjectList','No projects need attention');
+}
+function filterByBar(type,value){
+  const id = type==='machine' ? 'machineFilter' : (type==='customer' ? 'customerFilter' : '');
+  if(!id) return;
+  const sel=document.getElementById(id);
+  if(!sel) return;
+  if(![...sel.options].some(o=>o.value===value)){
+    const opt=document.createElement('option');
+    opt.value=value;
+    opt.textContent=value;
+    sel.appendChild(opt);
+  }
+  sel.value=value;
+  applyFilters();
+}
+function clearMachineFilter(){
+  const sel=document.getElementById('machineFilter');
+  if(sel){sel.value='';applyFilters();}
+}
+function renderIssueTables(){const mode=document.getElementById('trendView').value,m={};filteredRows.forEach(r=>{const a=actionOf(r);if(a.toUpperCase().includes('PASS'))return;const d=rowDate(r);if(!d)return;const k=periodKey(d,mode);if(!m[a])m[a]={};m[a][k]=(m[a][k]||0)+1});const periods=[...new Set(Object.values(m).flatMap(o=>Object.keys(o)))].sort();const prev=periods[periods.length-2],latest=periods[periods.length-1];const rows=Object.entries(m).map(([a,o])=>{const p=o[prev]||0,l=o[latest]||0,ch=l-p,pct=p?Math.round(ch/p*100):(l?100:0),tot=Object.values(o).reduce((s,x)=>s+x,0);return{a,p,l,ch,pct,tot}}).sort((x,y)=>y.l-x.l).slice(0,10);document.querySelector('#issueTable tbody').innerHTML=rows.map(r=>`<tr><td>${escapeHtml(r.a)}</td><td>${fmt(r.p)}</td><td>${fmt(r.l)}</td><td class="${r.ch>0?'trendUp':'trendDown'}">${r.ch>0?'+':''}${fmt(r.ch)}</td><td class="${r.ch>0?'trendUp':'trendDown'}">${r.pct>0?'+':''}${r.pct}%</td><td>${r.ch>0?'🔺 Increasing':(r.ch<0?'🔻 Improving':'➖ Stable')}</td></tr>`).join('')||'<tr><td colspan="6">No issue trend data</td></tr>';document.querySelector('#monitorTable tbody').innerHTML=rows.slice(0,7).map(r=>`<tr><td>${escapeHtml(r.a)}</td><td>${fmt(r.tot)}</td><td>${fmt(r.l)}</td><td><span class="pill ${r.ch>0?'bad':'good'}">${r.ch>0?'Need action':'Improving'}</span></td></tr>`).join('')||'<tr><td colspan="4">No monitor data</td></tr>'}
+function renderBars(id,items,filterType=''){
+  const max=Math.max(1,...items.map(x=>x[1]));
+  const clickable = filterType==='machine' || filterType==='customer';
+  const clearBtn = (id==='machineBars' && document.getElementById('machineFilter')?.value)
+    ? `<div style="text-align:right;margin:-4px 0 8px"><button onclick="clearMachineFilter()" style="border:1px solid #cfdbe9;background:#fff;border-radius:7px;padding:5px 10px;font-size:11px;font-weight:900;color:#1f78ff;cursor:pointer">Clear Machine Filter</button></div>`
+    : '';
+  const bars = items.length?items.map((x,i)=>
+    `<div onclick="${clickable?`filterByBar('${filterType}','${jsAttr(x[0])}')`:''}" title="${clickable?'Click to filter: ':''}${escapeHtml(x[0])}" style="display:grid;grid-template-columns:130px 1fr 90px;gap:12px;align-items:center;margin:14px 0;${clickable?'cursor:pointer;':''}">
+      <div style="font-size:12px;color:#071b3a;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escapeHtml(x[0])}">${escapeHtml(shortText(x[0],22))}</div>
+      <div style="height:12px;background:#edf2f8;border:1px solid #d9e4f2;border-radius:999px;overflow:hidden">
+        <div style="height:100%;width:${Math.max(3,x[1]/max*100)}%;background:linear-gradient(90deg,${colors[i%colors.length]},#31a6ff);border-radius:999px"></div>
+      </div>
+      <div style="font-size:12px;text-align:right;font-weight:900;color:#071b3a">${fmt(x[1])}</div>
+    </div>`).join(''):'<div class="empty">No data</div>';
+  document.getElementById(id).innerHTML=clearBtn+bars;
+}
+function axisDateParts(k){
+  const m=String(k||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!m) return null;
+  const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  return {month:months[Number(m[2])-1]||m[2], day:m[3], monthNo:m[2], year:m[1]};
+}
+function axisLabelStep(labels){
+  if(labels.length<=12) return 1;
+  if(labels.length<=24) return 2;
+  if(labels.length<=40) return 3;
+  if(labels.length<=70) return 5;
+  return Math.ceil(labels.length/14);
+}
+function drawMonthDayAxis(ctx,labels,xOf,pT,pB,W,H){
+  const mode=document.getElementById('trendView').value;
+  ctx.save();
+  ctx.textAlign='center';
+  ctx.textBaseline='alphabetic';
+  if(mode!=='day'){
+    ctx.fillStyle='#60728f';ctx.font='bold 11px Segoe UI';
+    const step=axisLabelStep(labels);
+    labels.forEach((lab,i)=>{if(i%step===0||i===labels.length-1)ctx.fillText(displayPeriod(lab,mode),xOf(i),H-14)});
+    ctx.restore();
+    return;
+  }
+  const parts=labels.map(axisDateParts);
+  const step=axisLabelStep(labels);
+  let start=0;
+  for(let i=1;i<=labels.length;i++){
+    const changed=i===labels.length || !parts[i] || !parts[start] || parts[i].month!==parts[start].month || parts[i].year!==parts[start].year;
+    if(changed){
+      const mid=(xOf(start)+xOf(i-1))/2;
+      ctx.fillStyle='#071b3a';ctx.font='bold 12px Segoe UI';
+      ctx.fillText(parts[start]?parts[start].month:displayPeriod(labels[start],mode),mid,H-31);
+      if(i<labels.length){
+        const sep=(xOf(i-1)+xOf(i))/2;
+        ctx.save();
+        ctx.setLineDash([6,5]);
+        ctx.strokeStyle='rgba(43,108,148,.85)';
+        ctx.lineWidth=2;
+        ctx.beginPath();
+        ctx.moveTo(sep,pT);
+        ctx.lineTo(sep,H-10);
+        ctx.stroke();
+        ctx.restore();
+      }
+      start=i;
+    }
+  }
+  labels.forEach((lab,i)=>{
+    if(i%step!==0 && i!==labels.length-1) return;
+    const part=parts[i];
+    ctx.fillStyle='#60728f';ctx.font='bold 11px Segoe UI';
+    ctx.fillText(part?part.day:displayPeriod(lab,mode),xOf(i),H-12);
+  });
+  ctx.restore();
+}
+
+function roundedRect(ctx,x,y,w,h,r,fillStyle){
+  const radius=Math.min(r,Math.abs(w)/2,Math.abs(h)/2);
+  ctx.beginPath();
+  ctx.moveTo(x+radius,y);
+  ctx.arcTo(x+w,y,x+w,y+h,radius);
+  ctx.arcTo(x+w,y+h,x,y+h,radius);
+  ctx.arcTo(x,y+h,x,y,radius);
+  ctx.arcTo(x,y,x+w,y,radius);
+  ctx.closePath();
+  ctx.fillStyle=fillStyle;
+  ctx.fill();
+}
+function drawStackedBars(id,labels,series,map,yLabel,showTotal=true){
+  const c=document.getElementById(id),ctx=c.getContext('2d'),r=window.devicePixelRatio||1;
+  const w=c.clientWidth*r,h=c.clientHeight*r;c.width=w;c.height=h;ctx.setTransform(r,0,0,r,0,0);
+  const W=c.clientWidth,H=c.clientHeight,pL=54,pR=24,pT=48,pB=62;
+  ctx.clearRect(0,0,W,H);
+  if(!labels.length){ctx.fillStyle='#60728f';ctx.font='12px Segoe UI';ctx.fillText('No trend data',W/2-40,H/2);return}
+  const totals=labels.map(k=>series.reduce((sum,s)=>sum+(map[k]?.[s.key]||0),0));
+  const max=Math.max(1,...totals);
+  ctx.font='11px Segoe UI';ctx.strokeStyle='#d9e4f2';ctx.lineWidth=1;
+  for(let i=0;i<=4;i++){
+    const y=pT+(H-pT-pB)*i/4;
+    ctx.beginPath();ctx.moveTo(pL,y);ctx.lineTo(W-pR,y);ctx.stroke();
+    ctx.fillStyle='#60728f';ctx.fillText(Math.round(max*(1-i/4)),18,y+4);
+  }
+  ctx.save();ctx.translate(15,H/2);ctx.rotate(-Math.PI/2);ctx.fillStyle='#60728f';ctx.fillText(yLabel,0,0);ctx.restore();
+
+  let lx=pL;
+  series.forEach(s=>{
+    ctx.fillStyle=s.color;ctx.fillRect(lx,pT-30,11,11);
+    ctx.fillStyle='#071b3a';ctx.font='11px Segoe UI';ctx.fillText(s.label,lx+15,pT-20);
+    lx+=Math.min(180,ctx.measureText(s.label).width+46);
+  });
+
+  const groupW=(W-pL-pR)/labels.length;
+  const barW=Math.max(18,Math.min(46,groupW*0.56));
+  labels.forEach((k,i)=>{
+    const x=pL+i*groupW+(groupW-barW)/2;
+    let currentY=H-pB;
+    series.forEach((s,idx)=>{
+      const v=map[k]?.[s.key]||0;
+      if(v<=0)return;
+      const bh=(H-pT-pB)*v/max;
+      const y=currentY-bh;
+      const isTop=idx===series.length-1 || !series.slice(idx+1).some(ns=>(map[k]?.[ns.key]||0)>0);
+      if(isTop) roundedRect(ctx,x,y,barW,bh,5,s.color);
+      else {ctx.fillStyle=s.color;ctx.fillRect(x,y,barW,bh);}
+      if(bh>=18){
+        const label=fmt(v);
+        ctx.fillStyle='#fff';ctx.font='bold 12px Segoe UI';
+        ctx.textAlign='center';ctx.textBaseline='middle';
+        ctx.fillText(label,x+barW/2,y+bh/2);
+      }
+      currentY=y;
+    });
+    if(showTotal && totals[i]>0){
+      ctx.fillStyle='#071b3a';ctx.font='bold 11px Segoe UI';
+      ctx.textAlign='center';ctx.textBaseline='alphabetic';
+      ctx.fillText(fmt(totals[i]),x+barW/2,currentY-6);
+    }
+  });
+  ctx.textAlign='left';ctx.textBaseline='alphabetic';
+  drawMonthDayAxis(ctx,labels,i=>pL+i*groupW+groupW/2,pT,pB,W,H);
+}
+
+function drawGroupedBars(id,labels,series,map,yLabel){const c=document.getElementById(id),ctx=c.getContext('2d'),r=window.devicePixelRatio||1,w=c.clientWidth*r,h=c.clientHeight*r;c.width=w;c.height=h;ctx.setTransform(r,0,0,r,0,0);const W=c.clientWidth,H=c.clientHeight,pL=54,pR=24,pT=42,pB=62;ctx.clearRect(0,0,W,H);ctx.font='11px Segoe UI';ctx.fillStyle='#60728f';ctx.strokeStyle='#d9e4f2';ctx.lineWidth=1;if(!labels.length){ctx.fillText('No trend data',W/2-40,H/2);return}let max=1;labels.forEach(k=>series.forEach(s=>max=Math.max(max,map[k]?.[s.key]||0)));for(let i=0;i<=4;i++){const y=pT+(H-pT-pB)*i/4;ctx.beginPath();ctx.moveTo(pL,y);ctx.lineTo(W-pR,y);ctx.stroke();ctx.fillStyle='#60728f';ctx.fillText(Math.round(max*(1-i/4)),18,y+4)}ctx.save();ctx.translate(15,H/2);ctx.rotate(-Math.PI/2);ctx.fillText(yLabel,0,0);ctx.restore();let lx=pL;series.forEach(s=>{ctx.fillStyle=s.color;ctx.fillRect(lx,pT-26,10,10);ctx.fillStyle='#071b3a';ctx.fillText(s.label,lx+14,pT-17);lx+=Math.min(170,ctx.measureText(s.label).width+42)});const groupW=(W-pL-pR)/labels.length,barGap=5,barW=Math.max(8,(groupW-18)/Math.max(1,series.length)-barGap);labels.forEach((k,i)=>{const gx=pL+i*groupW+9;series.forEach((s,j)=>{const v=map[k]?.[s.key]||0,bh=(H-pT-pB)*v/max,x=gx+j*(barW+barGap),y=H-pB-bh;ctx.fillStyle=s.color;ctx.fillRect(x,y,barW,bh);ctx.fillStyle='#071b3a';ctx.font='bold 11px Segoe UI';if(v>0)ctx.fillText(fmt(v),x+barW/2-ctx.measureText(fmt(v)).width/2,y-5)})});drawMonthDayAxis(ctx,labels,i=>pL+i*groupW+groupW/2,pT,pB,W,H)}
+function drawLine(id,labels,values,color,yLabel){const c=document.getElementById(id),ctx=c.getContext('2d'),r=window.devicePixelRatio||1,w=c.clientWidth*r,h=c.clientHeight*r;c.width=w;c.height=h;ctx.setTransform(r,0,0,r,0,0);const W=c.clientWidth,H=c.clientHeight,pL=40,pR=36,pT=24,pB=58;ctx.clearRect(0,0,W,H);if(!labels.length){ctx.fillStyle='#60728f';ctx.fillText('No growth data',W/2-38,H/2);return}const max=Math.max(1,...values);ctx.strokeStyle='#d9e4f2';for(let i=0;i<4;i++){const y=pT+(H-pT-pB)*i/3;ctx.beginPath();ctx.moveTo(pL,y);ctx.lineTo(W-pR,y);ctx.stroke()}const xStep=(W-pL-pR)/Math.max(1,labels.length-1);const xOf=i=>pL+i*xStep;ctx.strokeStyle=color;ctx.lineWidth=3;ctx.beginPath();values.forEach((v,i)=>{const x=xOf(i),y=H-pB-(H-pT-pB)*v/max;i?ctx.lineTo(x,y):ctx.moveTo(x,y)});ctx.stroke();values.forEach((v,i)=>{const x=xOf(i),y=H-pB-(H-pT-pB)*v/max;ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();ctx.fillStyle='#071b3a';ctx.font='bold 10px Segoe UI';if(v>0)ctx.fillText(fmt(v),x-10,y-8)});drawMonthDayAxis(ctx,labels,xOf,pT,pB,W,H)}
+
+document.getElementById('trendView').addEventListener('change',renderAll);
+['machineFilter','customerFilter','actionFilter'].forEach(id=>document.getElementById(id).addEventListener('change',applyFilters));
+async function autoLoad(force=false){try{setStatus('LOADING DATA...',true);const url=force?CSV_URL+'?ts='+Date.now():CSV_URL;const res=await fetch(url,{cache:force?'reload':'default'});if(!res.ok)throw new Error('CSV not found');const text=await res.text();if(text===lastCsvText && allRows.length){applyFilters();return;}lastCsvText=text;lastCsvLoadedAt=Date.now();allRows=parseCSV(text).map(prepareRow);populateFilters();applyFilters()}catch(e){setStatus('CSV NOT FOUND',false);renderAll();console.error(e)}}
+function forceRefresh(){autoLoad(true)}
+document.querySelector('.btn').onclick=forceRefresh;
+autoLoad(false);window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(renderAll,250)});setInterval(()=>autoLoad(false),300000);
+</script>
+</body>
+</html>

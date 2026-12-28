@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AOI Dry-Run Validator &amp; Gate 2/3 Tracker</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+
+<body>
+    <header class="topbar">
+        <div class="brand">
+            <div class="brand-badge">DR</div>
+            <div>
+                <div class="brand-title">AOI Dry-Run Validator</div>
+                <div class="brand-sub">Gate 2 &amp; Gate 3 Model Readiness Tracker &bull; Read-Only Network Mode</div>
+            </div>
+        </div>
+        <div class="topbar-right">
+            <span class="status-pill" id="global-run-pill"><span class="dot"></span>Idle</span>
+            <span class="host-pill">{{ hostname }}:{{ port }}</span>
+            <button class="btn btn-ghost btn-sm" id="btn-theme-toggle" title="Toggle Dark/Light Theme">Light /
+                Dark</button>
+        </div>
+    </header>
+
+    <nav class="tabbar">
+        <button class="tab-btn active" data-tab="overview">Gate 2 Overview</button>
+        <button class="tab-btn" data-tab="models">AOI History &amp; Folder Analyzer</button>
+        <button class="tab-btn" data-tab="monitor">Live Dry-Run Monitor</button>
+        <button class="tab-btn" data-tab="drilldown">Model Drill-Down &amp; Feedback</button>
+        <button class="tab-btn" data-tab="explorer">Network Explorer &amp; Settings</button>
+    </nav>
+
+    <main class="container">
+        <!-- ======================== TAB 1: OVERVIEW ======================== -->
+        <section class="tab-panel active" id="tab-overview">
+            <div class="section-header">
+                <div>
+                    <h1>Gate 2 Validation Overview</h1>
+                    <p id="overview-meta-text">Loading AOI history, training metrics, and dry-run tracker...</p>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-secondary" id="btn-refresh-all">Refresh Data</button>
+                    <a class="btn btn-secondary" href="/api/export/ini">Export summary_dryrun.ini</a>
+                    <a class="btn btn-primary" href="/api/export/excel">Export Excel Report</a>
+                </div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi-card accent-green">
+                    <span class="kpi-label">Gate 2 Passed (All Learned)</span>
+                    <div class="kpi-value" id="kpi-g2-passed">-</div>
+                    <span class="kpi-sub" id="kpi-g2-passed-sub">- of learned &bull; Live: - &bull; Dry-Run: -</span>
+                </div>
+                <div class="kpi-card accent-amber">
+                    <span class="kpi-label">Pending Gate 2 (Not Tested Yet)</span>
+                    <div class="kpi-value" id="kpi-g2-pending">-</div>
+                    <span class="kpi-sub" id="kpi-g2-pending-sub">- remaining &bull; In AOI Excel: - &bull; Outside Excel: -</span>
+                </div>
+                <div class="kpi-card accent-cyan">
+                    <span class="kpi-label">Dry-Run Boards Tested</span>
+                    <div class="kpi-value" id="kpi-dry-boards">-</div>
+                    <span class="kpi-sub" id="kpi-dry-models">- learned models tested &bull; - E-images</span>
+                </div>
+                <div class="kpi-card accent-blue">
+                    <span class="kpi-label">Discovered Network Folders</span>
+                    <div class="kpi-value" id="kpi-discovered-folders">-</div>
+                    <span class="kpi-sub" id="kpi-discovered-models">- / - learned models matched</span>
+                </div>
+                <div class="kpi-card">
+                    <span class="kpi-label">Total Learned Models (.pt)</span>
+                    <div class="kpi-value" id="kpi-learned-models">-</div>
+                    <span class="kpi-sub" id="kpi-learned-sub">In AOI Excel: - / - &bull; Other lines/older: -</span>
+                </div>
+            </div>
+
+            <div class="callout-info">
+                <strong>Gate 2 Focus (All Learned Models):</strong>
+                <span class="gate-chip">Total Learned = all <code>.pt</code> models in <code>WEIGHTS_DIR</code></span>
+                <span class="gate-chip pass">Gate 2 Passed = Tested &ge; 1 Board anywhere (Live Production INI or Read-Only Dry-Run)</span>
+                <span class="gate-chip warn">Pending Gate 2 = Learned model with 0 boards tested yet</span>
+                <span class="gate-chip info">Gate 3 accuracy details remain in Models &amp; Drill-Down tabs and Excel export</span>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Gate 2 Progress by Machine (AOI History Learned)</h3>
+                    </div>
+                    <div class="chart-box"><canvas id="chart-gate-funnel"></canvas></div>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h3>All Learned Models (.pt) &mdash; Gate 2 Status Breakdown</h3>
+                    </div>
+                    <div class="chart-box"><canvas id="chart-verdict-donut"></canvas></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h3>AOI History Machine &amp; Archive Server Breakdown</h3>
+                </div>
+                <div class="table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Machine</th>
+                                <th>Bay</th>
+                                <th>Auto-Mapped Archive Server</th>
+                                <th>AOI Models</th>
+                                <th>Learned (.pt)</th>
+                                <th>Gate 2 Passed</th>
+                                <th>Pending Gate 2</th>
+                                <th>Gate 2 %</th>
+                                <th>Pending w/ Folders</th>
+                                <th>Dry-Run Tested</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody-machine-breakdown"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================== TAB 2: MODELS & DISCOVERY ======================== -->
+        <section class="tab-panel" id="tab-models">
+            <div class="section-header">
+                <div>
+                    <h1>AOI History &amp; Folder Analyzer</h1>
+                    <p>Filter 3-month AOI history models, discover board folders from network archives, and launch
+                        read-only dry-run batches.</p>
+                </div>
+                <div class="actions">
+                    <label class="btn btn-secondary file-btn">
+                        Upload New Excel
+                        <input type="file" id="input-upload-excel" accept=".xlsx,.xlsm" hidden>
+                    </label>
+                    <button class="btn btn-secondary" id="btn-discover-selected">Discover Selected</button>
+                    <button class="btn btn-secondary" id="btn-discover-all-trained">Discover All Trained</button>
+                    <button class="btn btn-primary" id="btn-run-selected">Dry-Run Selected</button>
+                </div>
+            </div>
+
+            <!-- Batch Controls Bar -->
+            <div class="card control-strip">
+                <div class="control-group">
+                    <label>Max Boards / Model</label>
+                    <input type="number" id="cfg-max-boards" min="1" max="50"
+                        value="{{ settings.default_max_boards_per_model }}">
+                </div>
+                <div class="control-group">
+                    <label>Confidence Threshold</label>
+                    <input type="number" id="cfg-conf-th" min="0.1" max="1.0" step="0.01"
+                        value="{{ settings.confidence_threshold }}">
+                </div>
+                <div class="control-group checkbox-group">
+                    <label><input type="checkbox" id="cfg-tier1" checked> Tier 1: Fast AOP Summary Index</label>
+                    <label><input type="checkbox" id="cfg-tier2"> Tier 2: Direct Network Date Scan (slower)</label>
+                    <label><input type="checkbox" id="cfg-skip-tested" checked> Skip already tested folders</label>
+                </div>
+                <div class="control-group selection-summary">
+                    <strong id="selected-count-label">0 selected</strong>
+                    <button class="btn btn-ghost btn-sm" id="btn-select-ready">Select Ready w/ Folders</button>
+                    <button class="btn btn-ghost btn-sm" id="btn-clear-sel">Clear</button>
+                </div>
+            </div>
+
+            <!-- Discovery Progress Banner (shown when active or completed recently) -->
+            <div class="card discover-banner hidden" id="discover-banner">
+                <div class="banner-top">
+                    <div>
+                        <strong id="disc-phase-label">Discovery Running</strong>
+                        <span class="muted" id="disc-current-item">-</span>
+                    </div>
+                    <div class="actions">
+                        <span id="disc-stats-label">0 folders found</span>
+                        <button class="btn btn-danger btn-sm" id="btn-stop-discover">Stop</button>
+                    </div>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" id="disc-progress-fill" style="width:0%"></div>
+                </div>
+                <pre class="mini-log" id="disc-log-box"></pre>
+            </div>
+
+            <!-- Filters -->
+            <div class="filter-bar">
+                <input type="text" id="flt-search" placeholder="Search model or machine...">
+                <select id="flt-machine">
+                    <option value="ALL">All Machines</option>
+                </select>
+                <select id="flt-trained">
+                    <option value="all">Trained: All</option>
+                    <option value="yes">Trained Only (.pt)</option>
+                    <option value="no">Untrained Only</option>
+                </select>
+                <select id="flt-discovered">
+                    <option value="all">Folders: All</option>
+                    <option value="yes">Has Network Folders</option>
+                    <option value="no">No Folders Found</option>
+                </select>
+                <select id="flt-dry-tested">
+                    <option value="all">Dry-Run: All</option>
+                    <option value="yes">Dry-Run Tested</option>
+                    <option value="no">Not Dry-Run Tested</option>
+                </select>
+                <select id="flt-verdict">
+                    <option value="ALL">Verdict: All</option>
+                    <option value="GOOD TO GO">GOOD TO GO</option>
+                    <option value="PENDING LINE TEST">PENDING LINE TEST</option>
+                    <option value="MONITOR">MONITOR</option>
+                    <option value="NEEDS RETRAIN">NEEDS RETRAIN</option>
+                </select>
+                <select id="flt-fb">
+                    <option value="all">Feedback: All</option>
+                    <option value="unreviewed">Unreviewed</option>
+                    <option value="approved">Approved</option>
+                    <option value="needs_retrain">Needs Retrain</option>
+                    <option value="investigating">Investigating</option>
+                </select>
+                <span class="muted" id="models-count-label">0 models</span>
+            </div>
+
+            <div class="card">
+                <div class="table-wrap models-table-wrap">
+                    <table class="data-table compact">
+                        <thead>
+                            <tr>
+                                <th style="width:32px"><input type="checkbox" id="chk-select-all"></th>
+                                <th>Model</th>
+                                <th>Machine / Bay</th>
+                                <th>AOI Date Range</th>
+                                <th>Hist Boards</th>
+                                <th>G1 Train</th>
+                                <th>Folders</th>
+                                <th>Live G2/G3</th>
+                                <th>Dry-Run G2/G3</th>
+                                <th>Combined Verdict</th>
+                                <th>Feedback</th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody-models"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================== TAB 3: LIVE MONITOR ======================== -->
+        <section class="tab-panel" id="tab-monitor">
+            <div class="section-header">
+                <div>
+                    <h1>Live Dry-Run Monitor</h1>
+                    <p>Strictly read-only YOLO inference against network archive folders. Outputs are saved locally
+                        under <code>dry_run_outputs/</code>.</p>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-secondary" id="btn-job-pause">Pause</button>
+                    <button class="btn btn-secondary" id="btn-job-resume">Resume</button>
+                    <button class="btn btn-danger" id="btn-job-stop">Stop</button>
+                </div>
+            </div>
+
+            <div class="kpi-grid">
+                <div class="kpi-card">
+                    <span class="kpi-label">Job Status</span>
+                    <div class="kpi-value small" id="mon-status">IDLE</div>
+                    <span class="kpi-sub" id="mon-job-id">-</span>
+                </div>
+                <div class="kpi-card accent-blue">
+                    <span class="kpi-label">Boards Progress</span>
+                    <div class="kpi-value small" id="mon-boards">0 / 0</div>
+                    <span class="kpi-sub" id="mon-models">Models: 0 / 0</span>
+                </div>
+                <div class="kpi-card accent-green">
+                    <span class="kpi-label">PASS / FAIL</span>
+                    <div class="kpi-value small" id="mon-passfail">0 / 0</div>
+                    <span class="kpi-sub" id="mon-images">0 images classified</span>
+                </div>
+                <div class="kpi-card accent-amber">
+                    <span class="kpi-label">Active Model / ETA</span>
+                    <div class="kpi-value small" id="mon-cur-model">-</div>
+                    <span class="kpi-sub" id="mon-eta">ETA: -</span>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="banner-top">
+                    <strong id="mon-cur-folder">No active folder</strong>
+                    <span class="muted" id="mon-cur-image">-</span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" id="mon-progress-fill" style="width:0%"></div>
+                </div>
+            </div>
+
+            <div class="grid-2">
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Live Inference Log</h3>
+                    </div>
+                    <pre class="terminal-log" id="mon-log-box">Waiting for dry-run job...</pre>
+                </div>
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Recent Board Results</h3>
+                    </div>
+                    <div class="table-wrap small-wrap">
+                        <table class="data-table compact">
+                            <thead>
+                                <tr>
+                                    <th>Model</th>
+                                    <th>Folder</th>
+                                    <th>Result</th>
+                                    <th>Imgs (FC/TC/UNK)</th>
+                                    <th>Sec</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-recent-boards"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h3>Job History</h3>
+                </div>
+                <div class="table-wrap">
+                    <table class="data-table compact">
+                        <thead>
+                            <tr>
+                                <th>Job ID</th>
+                                <th>Status</th>
+                                <th>Started</th>
+                                <th>Finished</th>
+                                <th>Models</th>
+                                <th>Boards</th>
+                                <th>Conf Th</th>
+                                <th>Export</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody-job-history"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================== TAB 4: DRILL-DOWN & FEEDBACK ======================== -->
+        <section class="tab-panel" id="tab-drilldown">
+            <div class="section-header">
+                <div>
+                    <h1 id="dd-title">Model Drill-Down &amp; Feedback</h1>
+                    <p id="dd-subtitle">Select any model from the AOI History table to inspect Gate 1/2/3 breakdown,
+                        board runs, component images, and save feedback.</p>
+                </div>
+                <div class="actions">
+                    <button class="btn btn-secondary" id="btn-dd-discover">Discover Folders</button>
+                    <button class="btn btn-primary" id="btn-dd-dryrun">Dry-Run This Model</button>
+                </div>
+            </div>
+
+            <div id="dd-empty-state" class="card empty-state">
+                No model selected yet. Go to <strong>AOI History &amp; Folder Analyzer</strong> and click
+                <strong>Inspect</strong> on any model.
+            </div>
+
+            <div id="dd-content" class="hidden">
+                <div class="grid-3">
+                    <div class="card">
+                        <h3>Gate 1: Training</h3>
+                        <div class="dd-big" id="dd-g1-val">-</div>
+                        <div class="muted" id="dd-g1-sub">-</div>
+                    </div>
+                    <div class="card">
+                        <h3>Gate 2 &amp; 3: Live vs Dry-Run</h3>
+                        <div class="dd-gate-row"><span>Live Baseline:</span> <span id="dd-live-gates">-</span></div>
+                        <div class="dd-gate-row"><span>Dry-Run Only:</span> <span id="dd-dry-gates">-</span></div>
+                        <div class="dd-gate-row"><span>Combined:</span> <span id="dd-comb-gates">-</span></div>
+                    </div>
+                    <div class="card">
+                        <h3>Engineer Feedback</h3>
+                        <div class="form-grid">
+                            <select id="fb-status">
+                                <option value="">-- Status --</option>
+                                <option value="approved">Approved (Ready)</option>
+                                <option value="needs_retrain">Needs Retrain</option>
+                                <option value="investigating">Investigating</option>
+                                <option value="falsecall_high">High False Call</option>
+                            </select>
+                            <input type="text" id="fb-engineer" placeholder="Engineer ID / Name">
+                            <select id="fb-override">
+                                <option value="">No Gate Override</option>
+                                <option value="pass">Override: Pass</option>
+                                <option value="hold">Override: Hold</option>
+                            </select>
+                            <textarea id="fb-notes" rows="2"
+                                placeholder="Feedback notes for Gate 2/3 tracking..."></textarea>
+                            <button class="btn btn-primary btn-sm" id="btn-save-model-fb">Save Feedback</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Component Image Results &amp; Human Review</h3>
+                        <span class="muted" id="dd-img-count">0 images</span>
+                    </div>
+                    <div class="image-grid" id="dd-image-grid"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Dry-Run Board History</h3>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table compact">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Folder</th>
+                                    <th>Serial</th>
+                                    <th>Result</th>
+                                    <th>Imgs</th>
+                                    <th>FC</th>
+                                    <th>TC</th>
+                                    <th>UNK</th>
+                                    <th>Avg Conf</th>
+                                    <th>Duration</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-dd-boards"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="card">
+                    <div class="card-header">
+                        <h3>Discovered Network Folders</h3>
+                    </div>
+                    <div class="table-wrap small-wrap">
+                        <table class="data-table compact">
+                            <thead>
+                                <tr>
+                                    <th>Run Date</th>
+                                    <th>Machine</th>
+                                    <th>Folder Name</th>
+                                    <th>E-Images</th>
+                                    <th>Source</th>
+                                    <th>Network Path</th>
+                                </tr>
+                            </thead>
+                            <tbody id="tbody-dd-folders"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ======================== TAB 5: EXPLORER & SETTINGS ======================== -->
+        <section class="tab-panel" id="tab-explorer">
+            <div class="section-header">
+                <div>
+                    <h1>Direct Network Explorer &amp; Settings</h1>
+                    <p>Browse any date inside <code>\\mypenm0vdspc01\vdspc_image\2026</code> or
+                        <code>\\pennypro03\vdspc_image\2026</code> directly (read-only) and manage validator paths.</p>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h3>Direct Network Date Explorer</h3>
+                </div>
+                <div class="filter-bar">
+                    <select id="exp-root">
+                        {% for r in archive_roots %}
+                        <option value="{{ r }}">{{ r }}</option>
+                        {% endfor %}
+                    </select>
+                    <input type="date" id="exp-date" value="2026-12-15">
+                    <input type="text" id="exp-machine" placeholder="Machine filter (optional, e.g. MY13500522)">
+                    <button class="btn btn-primary" id="btn-exp-browse">Browse Folders</button>
+                    <button class="btn btn-secondary" id="btn-exp-dryrun">Dry-Run Checked</button>
+                </div>
+                <div class="muted" id="exp-summary" style="margin-bottom:8px;">Select a server and date to list machine
+                    folders.</div>
+                <div class="table-wrap small-wrap">
+                    <table class="data-table compact">
+                        <thead>
+                            <tr>
+                                <th style="width:32px"><input type="checkbox" id="chk-exp-all"></th>
+                                <th>Machine</th>
+                                <th>Folder Name</th>
+                                <th>Detected Model</th>
+                                <th>E-Images</th>
+                                <th>.pt Weight</th>
+                                <th>In AOI History</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody-exp-folders"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h3>Validator Settings &amp; Path Health</h3>
+                    <div class="actions">
+                        <button class="btn btn-secondary btn-sm" id="btn-test-paths">Test Connectivity</button>
+                        <button class="btn btn-primary btn-sm" id="btn-save-settings">Save Settings</button>
+                    </div>
+                </div>
+                <div class="settings-grid" id="settings-form">
+                    <label>AOI History Excel <input type="text" data-key="aoi_history_excel"></label>
+                    <label>Primary Archive Root <input type="text" data-key="primary_archive_root"></label>
+                    <label>Secondary Archive Roots (one per line) <textarea rows="2"
+                            data-key="secondary_archive_roots"></textarea></label>
+                    <label>AOP Machine Summary Dir <input type="text" data-key="aop_machine_summary_dir"></label>
+                    <label>YOLO Weights Dir <input type="text" data-key="weights_dir"></label>
+                    <label>Training Metrics Dir (Gate 1) <input type="text" data-key="training_metrics_dir"></label>
+                    <label>Live Summary INI Dir <input type="text" data-key="ini_summary_dir"></label>
+                    <label>Error Code File <input type="text" data-key="error_code_file"></label>
+                    <label>Default Confidence Threshold <input type="number" step="0.01" min="0" max="1"
+                            data-key="confidence_threshold"></label>
+                    <label>Default Max Boards / Model <input type="number" min="1" max="100"
+                            data-key="default_max_boards_per_model"></label>
+                    <label>Scan Max Workers <input type="number" min="1" max="64" data-key="scan_max_workers"></label>
+                    <label class="inline-chk"><input type="checkbox" data-key="cache_weights_locally"> Cache .pt weights
+                        locally for faster CPU runs</label>
+                </div>
+                <div id="path-health-results" class="health-grid"></div>
+            </div>
+        </section>
+    </main>
+
+    <!-- Image Zoom Modal -->
+    <div class="modal hidden" id="img-modal">
+        <div class="modal-backdrop" id="img-modal-close"></div>
+        <div class="modal-box">
+            <div class="modal-header">
+                <strong id="img-modal-title">Image Preview</strong>
+                <button class="btn btn-ghost btn-sm" id="img-modal-btn-close">Close</button>
+            </div>
+            <img id="img-modal-src" src="" alt="Component preview">
+            <div class="muted" id="img-modal-meta"></div>
+        </div>
+    </div>
+
+    <div class="toast-container" id="toast-container"></div>
+
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+</body>
+
+</html>

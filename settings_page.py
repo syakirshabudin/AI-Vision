@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
     QFormLayout,
     QFileDialog,
     QMessageBox,
+    QScrollArea,
 )
 
 # pyrefly: ignore [missing-import]
@@ -126,11 +127,28 @@ class SettingsPage(QWidget):
 
         lbl = QLabel("Production View Settings")
         lbl.setFont(QFont("Segoe UI", 18, QFont.Bold))
-        lbl.setStyleSheet("padding-bottom: 10px;")
+        lbl.setStyleSheet("padding-bottom: 4px;")
         layout.addWidget(lbl)
 
+        scroll_area = QScrollArea()
+        scroll_area.setWidgetResizable(True)
+        scroll_area.setFrameShape(QFrame.NoFrame)
+        scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+
+        columns_widget = QWidget()
+        columns_layout = QHBoxLayout(columns_widget)
+        columns_layout.setContentsMargins(0, 0, 6, 0)
+        columns_layout.setSpacing(20)
+
+        left_col = QVBoxLayout()
+        left_col.setSpacing(15)
+
+        right_col = QVBoxLayout()
+        right_col.setSpacing(15)
+
+        # --- Left Column ---
         # Automation & Outputs
-        automation_group = QGroupBox(" Automation & Outputs")
+        automation_group = QGroupBox(" Automation && Outputs")
         automation_group.setStyleSheet(self.gb_style)
         automation_layout = QGridLayout(automation_group)
         automation_layout.setSpacing(15)
@@ -147,12 +165,13 @@ class SettingsPage(QWidget):
 
         automation_layout.addWidget(self.summary_ini_cb, 0, 0)
         automation_layout.addWidget(self.json_read_cb, 0, 1)
-        layout.addWidget(automation_group)
+        left_col.addWidget(automation_group)
 
         # ViTrox Automation (VVTS)
         vitrox_group = QGroupBox(" ViTrox Verification Tool Solution (VVTS) Auto-Paste")
         vitrox_group.setStyleSheet(self.gb_style)
         vitrox_layout = QFormLayout(vitrox_group)
+        vitrox_layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         vitrox_layout.setSpacing(12)
         vitrox_layout.setContentsMargins(15, 20, 15, 15)
 
@@ -162,46 +181,45 @@ class SettingsPage(QWidget):
 
         self.vitrox_title_edit = QLineEdit("ViTrox Verification Tool Solution")
         self.vitrox_title_edit.setFont(QFont("Segoe UI", 10))
-        self.vitrox_title_edit.setMinimumHeight(28)
-        vitrox_layout.addRow("ViTrox Window Title Pattern:", self.vitrox_title_edit)
+        self.vitrox_title_edit.setMinimumHeight(34)
+        vitrox_layout.addRow("ViTrox Window Title:", self.vitrox_title_edit)
 
         self.vitrox_mode_combo = QComboBox()
         self.vitrox_mode_combo.addItems([
-            "Auto (Match ViTrox Panel/Board selection)",
+            "Auto",
             "Panel Barcode",
             "Board Barcode"
         ])
         self.vitrox_mode_combo.setFont(QFont("Segoe UI", 10))
-        self.vitrox_mode_combo.setMinimumHeight(28)
+        self.vitrox_mode_combo.setMinimumHeight(34)
         vitrox_layout.addRow("Barcode Paste Mode:", self.vitrox_mode_combo)
+
+        self.vitrox_space_combo = QComboBox()
+        self.vitrox_space_combo.addItems([
+            "Keep spaces",
+            "Replace with underscore",
+        ])
+        self.vitrox_space_combo.setFont(QFont("Segoe UI", 10))
+        self.vitrox_space_combo.setMinimumHeight(34)
+        vitrox_layout.addRow("Space Handling:", self.vitrox_space_combo)
 
         self.vitrox_enter_cb = QCheckBox("Send {ENTER} key after pasting")
         self.vitrox_enter_cb.setChecked(True)
         self.vitrox_enter_cb.setFont(QFont("Segoe UI", 10))
-
-        self.vitrox_ok_cb = QCheckBox("Click 'Ok' button in ViTrox after pasting")
-        self.vitrox_ok_cb.setFont(QFont("Segoe UI", 10))
-
-        self.vitrox_front_cb = QCheckBox("Bring ViTrox window to foreground when pasting")
-        self.vitrox_front_cb.setChecked(True)
-        self.vitrox_front_cb.setFont(QFont("Segoe UI", 10))
-
-        cb_row = QHBoxLayout()
-        cb_row.addWidget(self.vitrox_enter_cb)
-        cb_row.addWidget(self.vitrox_ok_cb)
-        cb_row.addWidget(self.vitrox_front_cb)
-        vitrox_layout.addRow("Automation Options:", cb_row)
+        vitrox_layout.addRow("Automation Options:", self.vitrox_enter_cb)
 
         btn_test_vitrox = QPushButton(" Test ViTrox Auto-Paste Connection")
-        btn_test_vitrox.setFixedHeight(30)
+        btn_test_vitrox.setMinimumHeight(34)
         btn_test_vitrox.setFont(QFont("Segoe UI", 9, QFont.Bold))
         btn_test_vitrox.clicked.connect(self.test_vitrox_paste)
         vitrox_layout.addRow("", btn_test_vitrox)
 
-        layout.addWidget(vitrox_group)
+        left_col.addWidget(vitrox_group)
+        left_col.addStretch()
 
+        # --- Right Column ---
         # Model & Processing
-        model_group = QGroupBox(" Model & Processing Parameters")
+        model_group = QGroupBox(" Model && Processing Parameters")
         model_group.setStyleSheet(self.gb_style)
         model_layout = QFormLayout(model_group)
         model_layout.setSpacing(15)
@@ -224,43 +242,44 @@ class SettingsPage(QWidget):
             self.theme_combo,
         ):
             w.setFont(QFont("Segoe UI", 10))
-            w.setMinimumHeight(28)
+            w.setMinimumHeight(34)
             w.setFixedWidth(200 if isinstance(w, QComboBox) else 150)
 
         model_layout.addRow("YOLO Confidence Threshold:", self.confidence_spin)
         model_layout.addRow("Model Missing Behavior:", self.model_missing_combo)
         model_layout.addRow("App Theme Mode:", self.theme_combo)
-        layout.addWidget(model_group)
+        right_col.addWidget(model_group)
 
         # System Paths
         path_group = QGroupBox(" System Directories (config.ini)")
         path_group.setStyleSheet(self.gb_style)
         path_layout = QFormLayout(path_group)
+        path_layout.setFieldGrowthPolicy(QFormLayout.ExpandingFieldsGrow)
         path_layout.setSpacing(10)
         path_layout.setContentsMargins(15, 20, 15, 15)
 
         self.raw_image_mode_combo = QComboBox()
         self.raw_image_mode_combo.addItems(["Direct Path", "Machine Prefix Filter"])
         self.raw_image_mode_combo.setFont(QFont("Segoe UI", 10))
-        self.raw_image_mode_combo.setMinimumHeight(28)
+        self.raw_image_mode_combo.setMinimumHeight(34)
         self.raw_image_mode_combo.currentTextChanged.connect(
             lambda txt: self.raw_image_stack.setCurrentIndex(
                 0 if "Direct" in txt else 1
             )
         )
         path_layout.addRow("Raw Source Mode:", self.raw_image_mode_combo)
-
         self.raw_image_stack = QStackedWidget()
 
         # Page 0: Direct
         page_direct = QWidget()
         pd_layout = QHBoxLayout(page_direct)
         pd_layout.setContentsMargins(0, 0, 0, 0)
+        pd_layout.setAlignment(Qt.AlignTop)
         self.direct_path_edit = QLineEdit()
-        self.direct_path_edit.setMinimumHeight(28)
+        self.direct_path_edit.setMinimumHeight(34)
         self.direct_path_edit.setFont(QFont("Segoe UI", 10))
         btn_d = QPushButton("...")
-        btn_d.setFixedSize(40, 28)
+        btn_d.setFixedSize(40, 34)
         btn_d.clicked.connect(lambda: self._browse_path(self.direct_path_edit))
         pd_layout.addWidget(self.direct_path_edit)
         pd_layout.addWidget(btn_d)
@@ -273,13 +292,13 @@ class SettingsPage(QWidget):
         pf_layout.setSpacing(5)
 
         self.filter_date_edit = QLineEdit()
-        self.filter_date_edit.setMinimumHeight(28)
+        self.filter_date_edit.setMinimumHeight(34)
         self.filter_date_edit.setFont(QFont("Segoe UI", 10))
         self.filter_date_edit.setPlaceholderText(
             "Folder path (e.g. \\\\server\\...\\2026\\07\\09)"
         )
         btn_f = QPushButton("...")
-        btn_f.setFixedSize(40, 28)
+        btn_f.setFixedSize(40, 34)
         btn_f.clicked.connect(lambda: self._browse_path(self.filter_date_edit))
         date_row = QHBoxLayout()
         date_row.setContentsMargins(0, 0, 0, 0)
@@ -287,13 +306,21 @@ class SettingsPage(QWidget):
         date_row.addWidget(btn_f)
 
         self.filter_prefix_edit = QLineEdit()
-        self.filter_prefix_edit.setMinimumHeight(28)
+        self.filter_prefix_edit.setMinimumHeight(34)
         self.filter_prefix_edit.setFont(QFont("Segoe UI", 10))
         self.filter_prefix_edit.setPlaceholderText("Prefix (e.g. MY13500075)")
 
         pf_layout.addRow("Date Folder:", date_row)
         pf_layout.addRow("Machine Prefix:", self.filter_prefix_edit)
         self.raw_image_stack.addWidget(page_filter)
+
+        def _sync_stack_height(_idx=None):
+            curr = self.raw_image_stack.currentWidget()
+            if curr is not None:
+                self.raw_image_stack.setFixedHeight(curr.sizeHint().height())
+                
+        self.raw_image_stack.currentChanged.connect(_sync_stack_height)
+        _sync_stack_height()
 
         path_layout.addRow("Source Config:", self.raw_image_stack)
 
@@ -307,20 +334,27 @@ class SettingsPage(QWidget):
         self.prod_path_edits = {}
         for key, label in path_items:
             edit_layout = QHBoxLayout()
-            line_edit = QLineEdit()
-            line_edit.setMinimumHeight(28)
+            line_edit = QLineEdit() 
+            line_edit.setMinimumHeight(34)
             line_edit.setFont(QFont("Segoe UI", 10))
             self.prod_path_edits[key] = line_edit
 
             btn = QPushButton("...")
-            btn.setFixedSize(40, 28)
+            btn.setFixedSize(40, 34)
             btn.clicked.connect(lambda checked, le=line_edit: self._browse_path(le))
 
             edit_layout.addWidget(line_edit)
             edit_layout.addWidget(btn)
             path_layout.addRow(label, edit_layout)
 
-        layout.addWidget(path_group)
+        right_col.addWidget(path_group)
+        right_col.addStretch()
+
+        columns_layout.addLayout(left_col, 4)
+        columns_layout.addLayout(right_col, 5)
+
+        scroll_area.setWidget(columns_widget)
+        layout.addWidget(scroll_area, 1)
 
         btn_layout = QHBoxLayout()
         btn_layout.addStretch()
@@ -332,7 +366,6 @@ class SettingsPage(QWidget):
         btn_layout.addWidget(self.prod_save_btn)
         layout.addLayout(btn_layout)
 
-        layout.addStretch()
         return page
 
     def build_training_settings(self):
@@ -388,8 +421,20 @@ class SettingsPage(QWidget):
         self.train_epochs.setRange(1, 500)
         self.train_workers = QSpinBox()
         self.train_workers.setRange(0, 99)
+        self.train_max_per_crd = QSpinBox()
+        self.train_max_per_crd.setRange(0, 1000)
+        self.train_max_per_crd.setValue(15)
+        self.train_max_per_crd.setSpecialValueText("Unlimited")
+        self.train_max_per_crd.setToolTip(
+            "Maximum training images per CRD (e.g. CR200, U46, C180, R567) per class. Set 0 for unlimited."
+        )
 
-        for w in (self.train_base_model, self.train_epochs, self.train_workers):
+        for w in (
+            self.train_base_model,
+            self.train_epochs,
+            self.train_workers,
+            self.train_max_per_crd,
+        ):
             w.setFont(QFont("Segoe UI", 10))
             w.setMinimumHeight(28)
             w.setFixedWidth(200 if isinstance(w, QComboBox) else 150)
@@ -397,6 +442,7 @@ class SettingsPage(QWidget):
         model_layout.addRow("Base Model:", self.train_base_model)
         model_layout.addRow("Epochs:", self.train_epochs)
         model_layout.addRow("Data Workers:", self.train_workers)
+        model_layout.addRow("Max Images per CRD:", self.train_max_per_crd)
         layout.addWidget(model_group)
 
         # Auto-Train Missing Weights Configuration
@@ -509,8 +555,8 @@ class SettingsPage(QWidget):
         self.fine_epochs = QSpinBox()
         self.fine_epochs.setRange(5, 500)
         self.fine_lr = QDoubleSpinBox()
-        self.fine_lr.setRange(0.0001, 0.01)
-        self.fine_lr.setDecimals(4)
+        self.fine_lr.setRange(0.00005, 0.01)
+        self.fine_lr.setDecimals(5)
         self.fine_lr.setSingleStep(0.0001)
         self.fine_freeze = QSpinBox()
         self.fine_freeze.setRange(0, 21)
@@ -789,12 +835,12 @@ class SettingsPage(QWidget):
             from vitrox_automation import ViTroxAutomation
             title = self.vitrox_title_edit.text().strip() or "ViTrox Verification Tool Solution"
             mode_map = {0: "Auto", 1: "Panel", 2: "Board"}
+            space_map = {0: "none", 1: "underscore"}
             auto = ViTroxAutomation(
                 window_title=title,
                 barcode_mode=mode_map.get(self.vitrox_mode_combo.currentIndex(), "Auto"),
                 press_enter=self.vitrox_enter_cb.isChecked(),
-                click_ok=self.vitrox_ok_cb.isChecked(),
-                bring_to_front=self.vitrox_front_cb.isChecked(),
+                space_handling=space_map.get(self.vitrox_space_combo.currentIndex(), "none"),
             )
             win_info = auto.find_vitrox_window()
             if not win_info:
@@ -806,7 +852,7 @@ class SettingsPage(QWidget):
                 )
                 return
 
-            test_barcode = "TEST-BARCODE-12345"
+            test_barcode = "TEST BARCODE 12345"
             success, msg = auto.paste_barcode(test_barcode)
             if success:
                 QMessageBox.information(
@@ -873,14 +919,13 @@ class SettingsPage(QWidget):
         else:
             self.vitrox_mode_combo.setCurrentIndex(0)
 
+        v_space = self.config.get("ViTroxAutomation", "space_handling", fallback="none").strip().lower()
+        self.vitrox_space_combo.setCurrentIndex(
+            1 if v_space in ("underscore", "replace_underscore", "replace_with_underscore", "_") else 0
+        )
+
         self.vitrox_enter_cb.setChecked(
             self.config.getboolean("ViTroxAutomation", "press_enter", fallback=True)
-        )
-        self.vitrox_ok_cb.setChecked(
-            self.config.getboolean("ViTroxAutomation", "click_ok", fallback=False)
-        )
-        self.vitrox_front_cb.setChecked(
-            self.config.getboolean("ViTroxAutomation", "bring_to_front", fallback=True)
         )
 
         self.confidence_spin.setValue(
@@ -930,6 +975,9 @@ class SettingsPage(QWidget):
         self.train_workers.setValue(
             self.config.getint("ModelTraining", "workers", fallback=8)
         )
+        self.train_max_per_crd.setValue(
+            self.config.getint("ModelTraining", "max_images_per_crd", fallback=15)
+        )
 
         good_sample_fallback = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Good Template Learning\GOOD_SAMPLE"
         weights_fallback = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\weights"
@@ -977,10 +1025,10 @@ class SettingsPage(QWidget):
 
         # Fine-Tuning
         self.fine_epochs.setValue(
-            self.config.getint("FineTuning", "epochs", fallback=50)
+            self.config.getint("FineTuning", "epochs", fallback=20)
         )
         self.fine_lr.setValue(
-            self.config.getfloat("FineTuning", "learning_rate", fallback=0.0010)
+            self.config.getfloat("FineTuning", "learning_rate", fallback=0.0002)
         )
         self.fine_freeze.setValue(
             self.config.getint("FineTuning", "freeze_layers", fallback=5)
@@ -1061,15 +1109,16 @@ class SettingsPage(QWidget):
         self.config.set(
             "ViTroxAutomation", "barcode_mode", mode_map.get(self.vitrox_mode_combo.currentIndex(), "Auto")
         )
+        space_map = {0: "none", 1: "underscore"}
+        self.config.set(
+            "ViTroxAutomation", "space_handling", space_map.get(self.vitrox_space_combo.currentIndex(), "none")
+        )
         self.config.set(
             "ViTroxAutomation", "press_enter", str(self.vitrox_enter_cb.isChecked())
         )
-        self.config.set(
-            "ViTroxAutomation", "click_ok", str(self.vitrox_ok_cb.isChecked())
-        )
-        self.config.set(
-            "ViTroxAutomation", "bring_to_front", str(self.vitrox_front_cb.isChecked())
-        )
+        for obsolete_opt in ("click_ok", "bring_to_front"):
+            if self.config.has_option("ViTroxAutomation", obsolete_opt):
+                self.config.remove_option("ViTroxAutomation", obsolete_opt)
         if self.config.has_option("Settings", "enable_tar_creation"):
             self.config.remove_option("Settings", "enable_tar_creation")
         if self.config.has_option("Paths", "logmes_dir"):
@@ -1115,6 +1164,9 @@ class SettingsPage(QWidget):
         )
         self.config.set("ModelTraining", "epochs", str(self.train_epochs.value()))
         self.config.set("ModelTraining", "workers", str(self.train_workers.value()))
+        self.config.set(
+            "ModelTraining", "max_images_per_crd", str(self.train_max_per_crd.value())
+        )
 
         self.config.set(
             "ModelTraining",
@@ -1210,6 +1262,11 @@ class SettingsPage(QWidget):
             QFrame#settingsContentFrame {
                 background-color: #0b0f19;
             }
+
+            QScrollArea {
+                border: none;
+                background: transparent;
+            }
             
             QGroupBox {
                 font-weight: bold;
@@ -1298,6 +1355,11 @@ class SettingsPage(QWidget):
             
             QFrame#settingsContentFrame {
                 background-color: #f8fafc;
+            }
+
+            QScrollArea {
+                border: none;
+                background: transparent;
             }
             
             QGroupBox {

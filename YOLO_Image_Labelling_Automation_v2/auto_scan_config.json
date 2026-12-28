@@ -1,0 +1,39 @@
+{
+  "enabled": true,
+  "run_time": "13:45",
+  "scan_day_offset": -1,
+  "project": "AUTO",
+  "year": "AUTO",
+  "month": "AUTO",
+  "targets": [
+    {
+      "source_root": "\\\\pennypro07\\AOITileImages",
+      "machine": "MY13500524A"
+    },
+    {
+      "source_root": "\\\\pennypro07\\AOITileImages",
+      "machine": "MY13500527A"
+    },
+    {
+      "source_root": "\\\\pennypro07\\AOITileImages",
+      "machine": "MY13500522"
+    },
+    {
+      "source_root": "\\\\mypenm0vdspc15\\AOI-Tile",
+      "machine": "MY16420094"
+    },
+    {
+      "source_root": "\\\\mypenm0vdspc15\\AOI-Tile",
+      "machine": "MY16420044"
+    },
+    {
+      "source_root": "\\\\mypenm0vdspc15\\AOI-Tile",
+      "machine": "MY16420010"
+    }
+  ],
+  "last_auto_run_key": "2026-10-28|13:45|TIMER",
+  "last_auto_status": "COMPLETED",
+  "last_auto_message": "Auto daily scan completed for scan date 2026-10-27 (6 target(s))",
+  "last_auto_started_at": "2026-10-28 10:46:26",
+  "last_auto_completed_at": "2026-10-28 13:13:24"
+}

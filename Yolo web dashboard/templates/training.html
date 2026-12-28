@@ -1,0 +1,2169 @@
+{% extends "base.html" %}
+
+{% block extra_css %}
+<style>
+    /* Training Page Specific Styling */
+    .model-selector-bar {
+        background: var(--card-bg);
+        border: 1px solid var(--glass-border);
+        border-radius: var(--radius-md);
+        padding: 16px 20px;
+        margin-bottom: 22px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 16px;
+        box-shadow: var(--shadow-premium);
+    }
+
+    .model-selector-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+    }
+
+    .model-select-input {
+        background: var(--table-hover);
+        border: 1px solid var(--glass-border);
+        color: var(--text-heading);
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.95rem;
+        font-weight: 700;
+        padding: 8px 14px;
+        border-radius: 6px;
+        min-width: 320px;
+        cursor: pointer;
+        outline: none;
+        transition: all 0.2s;
+    }
+
+    .model-select-input:focus {
+        border-color: var(--primary-blue);
+        box-shadow: 0 0 0 3px rgba(0, 85, 164, 0.2);
+    }
+
+    .deep-dive-card {
+        background: var(--card-bg);
+        border: 1px solid var(--glass-border);
+        border-radius: var(--radius-md);
+        padding: 22px 24px;
+        margin-bottom: 24px;
+        box-shadow: var(--shadow-premium);
+    }
+
+    .deep-dive-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 18px;
+        flex-wrap: wrap;
+        gap: 14px;
+        border-bottom: 1px solid var(--glass-border);
+        padding-bottom: 14px;
+    }
+
+    .model-title-badge {
+        font-family: 'Outfit', sans-serif;
+        font-size: 1.35rem;
+        font-weight: 800;
+        color: var(--text-heading);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+
+    .model-arch-pill {
+        background: rgba(59, 130, 246, 0.12);
+        color: var(--primary-blue);
+        border: 1px solid rgba(59, 130, 246, 0.25);
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+    }
+
+    .deep-dive-kpis {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+        gap: 12px;
+        margin-bottom: 20px;
+    }
+
+    .dd-kpi-item {
+        background: var(--table-hover);
+        border: 1px solid var(--glass-border);
+        border-radius: 6px;
+        padding: 10px 14px;
+    }
+
+    .dd-kpi-label {
+        font-size: 0.70rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        color: var(--text-secondary);
+        display: block;
+        margin-bottom: 4px;
+    }
+
+    .dd-kpi-val {
+        font-family: 'Outfit', sans-serif;
+        font-size: 1.35rem;
+        font-weight: 800;
+        color: var(--text-heading);
+    }
+
+    .deep-dive-grid {
+        display: grid;
+        grid-template-columns: 3fr 2fr;
+        gap: 20px;
+        margin-bottom: 20px;
+    }
+
+    @media (max-width: 1200px) {
+        .deep-dive-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .chart-box {
+        background: var(--table-hover);
+        border: 1px solid var(--glass-border);
+        border-radius: 8px;
+        padding: 16px;
+    }
+
+    .tab-bar {
+        display: flex;
+        gap: 6px;
+        border-bottom: 1px solid var(--glass-border);
+        margin-bottom: 14px;
+        padding-bottom: 6px;
+    }
+
+    .tab-btn {
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.82rem;
+        font-weight: 700;
+        padding: 6px 14px;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.2s;
+    }
+
+    .tab-btn:hover {
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text-primary);
+    }
+
+    .tab-btn.active {
+        background: var(--primary-blue);
+        color: #ffffff;
+    }
+
+    .tab-pane {
+        display: none;
+    }
+
+    .tab-pane.active {
+        display: block;
+    }
+
+    .image-preview-container {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #0b0f19;
+        border: 1px solid var(--glass-border);
+        border-radius: 8px;
+        padding: 12px;
+        min-height: 280px;
+        position: relative;
+    }
+
+    .image-preview-img {
+        max-width: 100%;
+        max-height: 380px;
+        object-fit: contain;
+        border-radius: 4px;
+        cursor: pointer;
+        transition: transform 0.2s;
+    }
+
+    .image-preview-img:hover {
+        transform: scale(1.02);
+    }
+
+    .hyperparam-table {
+        width: 100%;
+        font-size: 0.76rem;
+        border-collapse: collapse;
+    }
+
+    .hyperparam-table td {
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--glass-border);
+    }
+
+    .hyperparam-key {
+        font-weight: 700;
+        color: var(--text-secondary);
+        width: 40%;
+    }
+
+    .hyperparam-val {
+        font-family: monospace;
+        color: var(--text-heading);
+        word-break: break-all;
+    }
+
+    /* Modal Image Zoom */
+    .image-modal-backdrop {
+        display: none;
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background: rgba(0, 0, 0, 0.88);
+        z-index: 999999;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        box-sizing: border-box;
+    }
+
+    .image-modal-backdrop.show {
+        display: flex;
+    }
+
+    .image-modal-img {
+        max-width: 95vw;
+        max-height: 90vh;
+        object-fit: contain;
+        border-radius: 8px;
+        box-shadow: 0 10px 40px rgba(0, 0, 0, 0.7);
+    }
+
+    .image-modal-close {
+        position: absolute;
+        top: 20px;
+        right: 25px;
+        background: rgba(255, 255, 255, 0.15);
+        color: #ffffff;
+        border: none;
+        font-size: 1.8rem;
+        line-height: 1;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transition: background 0.2s;
+    }
+
+    .image-modal-close:hover {
+        background: #ef4444;
+    }
+
+    /* 3-Gate Readiness Pills & Quick Filters */
+    .gate-pills {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+    }
+
+    .gate-pill {
+        font-size: 0.66rem;
+        font-weight: 700;
+        padding: 2px 6px;
+        border-radius: 4px;
+        border: 1px solid transparent;
+        white-space: nowrap;
+    }
+
+    .gate-pill.pass {
+        background: rgba(16, 185, 129, 0.14);
+        color: #10b981;
+        border-color: rgba(16, 185, 129, 0.35);
+    }
+
+    .gate-pill.fail {
+        background: rgba(239, 68, 68, 0.12);
+        color: #ef4444;
+        border-color: rgba(239, 68, 68, 0.3);
+    }
+
+    .verdict-filter-group {
+        display: inline-flex;
+        gap: 4px;
+        flex-wrap: wrap;
+    }
+
+    .verdict-filter-btn {
+        background: var(--table-hover);
+        border: 1px solid var(--glass-border);
+        color: var(--text-secondary);
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 4px 10px;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.15s;
+    }
+
+    .verdict-filter-btn.active {
+        background: var(--primary-blue);
+        color: #ffffff;
+        border-color: var(--primary-blue);
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<!-- Page Header Banner -->
+<div class="page-header-banner">
+    <div class="page-header-title">
+        <h1>YOLO Model Training Metrics &amp; Evaluation Hub</h1>
+        <p>Epoch-by-epoch loss convergence, Top-1 / Top-5 classification accuracy, confusion matrices, and model weights
+            training history from <code>{{ training_dir }}</code>.</p>
+    </div>
+    <div class="filter-group-single-line" style="flex: 0 0 auto;">
+        <span style="font-size: 0.78rem; color: var(--text-muted); margin-right: 4px;">Last Synced: <strong
+                id="training-sync-text" style="color: var(--text-primary);">{{ last_updated|default('Just now')
+                }}</strong></span>
+        <button onclick="openTrainingNetworkFolder()" class="btn-action btn-action-outline"
+            title="Open Training Metrics directory directly in Windows Explorer">
+            <span>Open Folder</span>
+        </button>
+        <button onclick="refreshTrainingData()" id="btn-refresh-training" class="btn-action btn-action-outline">
+            <span id="training-spinner" style="display:none;">Loading... </span>
+            <span>Refresh</span>
+        </button>
+        <button onclick="exportAllModelsCSV()" class="btn-action btn-action-primary">
+            <span>Export CSV</span>
+        </button>
+    </div>
+</div>
+
+<!-- KPI Cards -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span class="kpi-label">Trained Models</span>
+        <div class="kpi-value" id="kpi-total-models">{{ "{:,}".format(stats.total_models) }}</div>
+        <span class="kpi-subtext">{{ "{:,}".format(stats.total_epochs_trained) }} epochs ({{ stats.total_training_hours
+            }} hrs)</span>
+    </div>
+    <div class="kpi-card kpi-success">
+        <span class="kpi-label">Good to Go (All 3 Gates)</span>
+        <div class="kpi-value" style="color: #10b981;" id="kpi-good-to-go">{{ stats.good_to_go_count|default(0) }} / {{
+            "{:,}".format(stats.total_models) }} ({{ stats.good_to_go_pct|default('0.0') }}%)</div>
+        <span class="kpi-subtext">&ge;99% Train &bull; &ge;1 Board &bull; &gt;80% Correct</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Gate 1: &ge;99% Train Accuracy</span>
+        <div class="kpi-value" style="color: var(--primary-blue);" id="kpi-req1-count">{{
+            stats.req1_pass_count|default(0) }} / {{ "{:,}".format(stats.total_models) }}</div>
+        <span class="kpi-subtext">Avg Peak Top-1: {{ stats.avg_best_accuracy }}%</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Gate 2: Tested in Line (&ge;1 Board)</span>
+        <div class="kpi-value" style="color: #0ea5e9;" id="kpi-req2-count">{{ stats.req2_pass_count|default(0) }} / {{
+            "{:,}".format(stats.total_models) }}</div>
+        <span class="kpi-subtext">{{ stats.pending_line_test_count|default(0) }} trained models pending line test</span>
+    </div>
+    <div class="kpi-card kpi-warning">
+        <span class="kpi-label">Gate 3: &gt;80% Insp. Correct</span>
+        <div class="kpi-value" style="color: #f59e0b;" id="kpi-req3-count">{{ stats.req3_pass_count|default(0) }} / {{
+            "{:,}".format(stats.total_models) }}</div>
+    </div>
+</div>
+
+<!-- Model Readiness Criteria Guide Callout -->
+<div
+    style="background: rgba(59, 130, 246, 0.05); border: 1px solid rgba(59, 130, 246, 0.22); border-left: 4px solid var(--primary-blue); border-radius: var(--radius-md); padding: 14px 20px; margin-bottom: 24px; box-shadow: 0 4px 16px rgba(0,0,0,0.03);">
+    <div>
+        <div
+            style="font-family: 'Outfit', sans-serif; font-size: 0.90rem; font-weight: 700; color: var(--text-heading); margin-bottom: 4px;">
+            YOLO Model Production Readiness Criteria ("Really Good to Go" 3-Gate Rule)
+        </div>
+        <div style="font-size: 0.77rem; color: var(--text-secondary); line-height: 1.55;">
+            A YOLO model is marked <strong>"GOOD TO GO"</strong> only when it passes all <strong>3 empirical
+                requirements</strong> across training logs (<code>results.csv</code>) and live production line INI
+            inspection telemetry:
+            <br>
+            <span style="display: inline-block; margin-top: 4px;">
+                <strong style="color: #10b981;">1. Training Accuracy &ge; 99.0%:</strong>|&nbsp;
+                <strong style="color: #0ea5e9;">2. Tested in Line (&ge; 1 Board):</strong>|&nbsp;
+                <strong style="color: #a855f7;">3. Inspection Result &gt; 80.0% Correct (YOLO-Only):</strong> excludes
+                forced 3D-override defects (<code>BILLBOARD</code>, <code>COPLANARITY</code>, <code>LIFTED LEAD</code>,
+                <code>MISSING</code>, <code>NON WETTING</code>, <code>RAISED</code>, <code>TOMBSTONED</code>).
+            </span>
+        </div>
+    </div>
+</div>
+
+<!-- Global Overview Analytics Charts (3-column layout: reduced Top Models + 2 ring charts) -->
+<style>
+    .training-charts-3col {
+        display: grid;
+        grid-template-columns: 1.25fr 1fr 1fr;
+        gap: 18px;
+        margin-bottom: 24px;
+    }
+
+    @media (max-width: 1200px) {
+        .training-charts-3col {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    .bay-view-toggle {
+        display: inline-flex;
+        background: var(--table-hover);
+        border: 1px solid var(--glass-border);
+        border-radius: 6px;
+        padding: 2px;
+        gap: 2px;
+    }
+
+    .bay-view-btn {
+        background: transparent;
+        border: none;
+        color: var(--text-secondary);
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 4px;
+        cursor: pointer;
+        transition: all 0.15s;
+    }
+
+    .bay-view-btn.active {
+        background: var(--primary-blue);
+        color: #ffffff;
+    }
+
+    .bay-gtg-filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 10px;
+    }
+
+    .bay-gtg-select {
+        background: var(--table-hover);
+        border: 1px solid var(--glass-border);
+        color: var(--text-heading);
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 4px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+        outline: none;
+    }
+
+    .bay-gtg-select:focus {
+        border-color: var(--primary-blue);
+    }
+
+    .bay-gtg-reset-btn {
+        background: transparent;
+        border: 1px solid var(--glass-border);
+        color: var(--text-secondary);
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 4px 8px;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.15s;
+    }
+
+    .bay-gtg-reset-btn:hover {
+        border-color: var(--primary-blue);
+        color: var(--text-heading);
+    }
+
+    .bay-gtg-table-wrap {
+        height: 234px;
+        overflow-y: auto;
+        border: 1px solid var(--glass-border);
+        border-radius: 6px;
+    }
+
+    .bay-gtg-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.74rem;
+    }
+
+    .bay-gtg-table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        background: var(--card-bg);
+        color: var(--text-secondary);
+        font-family: 'Outfit', sans-serif;
+        font-size: 0.68rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--glass-border);
+        text-align: right;
+        white-space: nowrap;
+    }
+
+    .bay-gtg-table thead th:first-child {
+        text-align: left;
+    }
+
+    .bay-gtg-table tbody td {
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--glass-border);
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: var(--text-primary);
+    }
+
+    .bay-gtg-table tbody td:first-child {
+        text-align: left;
+        font-weight: 700;
+        color: var(--text-heading);
+    }
+
+    .bay-gtg-table tbody tr:hover {
+        background: var(--table-hover);
+    }
+
+    .bay-gtg-table tfoot td {
+        position: sticky;
+        bottom: 0;
+        z-index: 2;
+        background: var(--card-bg);
+        border-top: 2px solid var(--glass-border);
+        padding: 7px 8px;
+        font-weight: 800;
+        text-align: right;
+        color: var(--text-heading);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .bay-gtg-table tfoot td:first-child {
+        text-align: left;
+    }
+
+    .bay-gtg-pct-cell {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+    }
+
+    .bay-gtg-bar-track {
+        width: 44px;
+        height: 5px;
+        background: rgba(148, 163, 184, 0.2);
+        border-radius: 999px;
+        overflow: hidden;
+        flex-shrink: 0;
+    }
+
+    .bay-gtg-bar-fill {
+        height: 100%;
+        background: #10b981;
+        border-radius: 999px;
+    }
+</style>
+<div class="training-charts-3col">
+    <div class="chart-card">
+        <div class="chart-card-header" style="gap: 8px; flex-wrap: wrap;">
+            <h3 class="chart-card-title">Good to Go Models by Bay (3 Gates)</h3>
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <span id="bay-gtg-total-badge"
+                    style="font-size: 0.70rem; font-weight: 700; color: #10b981; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.30); padding: 2px 8px; border-radius: 999px;">
+                    {{ stats.good_to_go_count|default(0) }} Good to Go
+                </span>
+                <div class="bay-view-toggle">
+                    <button type="button" class="bay-view-btn active"
+                        onclick="switchBayGtgView('table', this)">Table</button>
+                    <button type="button" class="bay-view-btn" onclick="switchBayGtgView('chart', this)">Chart</button>
+                </div>
+            </div>
+        </div>
+        <div class="bay-gtg-filter-bar">
+            <div class="bay-view-toggle" id="bay-gtg-mode-toggle">
+                <button type="button" class="bay-view-btn active" id="bay-gtg-btn-all"
+                    onclick="setBayGtgTimelineMode('all')">All</button>
+                <button type="button" class="bay-view-btn" id="bay-gtg-btn-ww"
+                    onclick="setBayGtgTimelineMode('ww')">Workweek</button>
+                <button type="button" class="bay-view-btn" id="bay-gtg-btn-monthly"
+                    onclick="setBayGtgTimelineMode('monthly')">Month</button>
+            </div>
+            <div id="bay-gtg-ww-wrap" style="display: none;">
+                <select id="bay-gtg-ww-filter" class="bay-gtg-select" onchange="applyBayGtgFilters()"
+                    title="Select Workweek">
+                    {% for ww in (charts.gtg_bay_timeline_options.workweeks if charts.gtg_bay_timeline_options else [])
+                    %}
+                    <option value="{{ ww }}">{{ ww }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="bay-gtg-month-wrap" style="display: none;">
+                <select id="bay-gtg-month-filter" class="bay-gtg-select" onchange="applyBayGtgFilters()"
+                    title="Select Month">
+                    {% for mo in (charts.gtg_bay_timeline_options.months if charts.gtg_bay_timeline_options else []) %}
+                    <option value="{{ mo }}">{{ mo }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+        <div id="bay-gtg-table-container" class="bay-gtg-table-wrap">
+            <table class="bay-gtg-table">
+                <thead>
+                    <tr>
+                        <th>Bay</th>
+                        <th title="Total models assigned to this bay">Qty</th>
+                        <th title="Gate 1: Training Accuracy &ge; 99%">Gate 1</th>
+                        <th title="Gate 2: Tested in Line (&ge; 1 Board)">Gate 2</th>
+                        <th title="All 3 Gates Passed (Good to Go)">Good to Go</th>
+                        <th title="Percentage of Total Good to Go Models">% (Good to Go)</th>
+                    </tr>
+                </thead>
+                <tbody id="bay-gtg-tbody"></tbody>
+                <tfoot id="bay-gtg-tfoot"></tfoot>
+            </table>
+        </div>
+        <div id="bay-gtg-chart-container" class="chart-container" style="display: none; height: 234px;">
+            <canvas id="goodToGoByBayChart"></canvas>
+        </div>
+    </div>
+    <div class="chart-card">
+        <div class="chart-card-header">
+            <h3 class="chart-card-title">Accuracy Distribution</h3>
+            <span id="acc-dist-total-label"
+                style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600;">Model Precision Tiers</span>
+        </div>
+        <div class="chart-container">
+            <canvas id="accDistChart"></canvas>
+        </div>
+    </div>
+    <div class="chart-card">
+        <div class="chart-card-header">
+            <h3 class="chart-card-title">Models "Good to Go" (3 Gates)</h3>
+            <span
+                style="font-size: 0.72rem; font-weight: 700; color: #f59e0b; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.30); padding: 2px 8px; border-radius: 999px;">
+                Avg Tested Correct: {{ stats.avg_inspection_acc|default('54.4') }}%
+            </span>
+        </div>
+        <div class="chart-container">
+            <canvas id="goodToGoChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- MODEL DEEP-DIVE INSPECTION HERO CARD                                      -->
+<!-- ========================================================================= -->
+<div class="deep-dive-card" id="model-deep-dive-card">
+    <div class="deep-dive-header">
+        <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+            <div class="model-title-badge">
+                <span id="dd-model-name">Loading...</span>
+                <span class="model-arch-pill" id="dd-model-arch">yolov8n-cls</span>
+                <span class="status-badge" id="dd-model-verdict"
+                    style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 800; font-size: 0.72rem; padding: 3px 10px; border-radius: 12px; letter-spacing: 0.5px;">GOOD
+                    TO GO</span>
+            </div>
+            <select class="model-select-input" id="model-dropdown-select" onchange="onModelDropdownChanged(this.value)">
+                {% for m in models %}
+                <option value="{{ m.model }}">{{ m.model }} ({% if m.best_top1_pct is not none %}Top-1: {{
+                    m.best_top1_pct }}%, {{ m.total_epochs }} eps{% else %}Weight .pt &bull; Assumed &ge;99%{% endif %})
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="filter-group-single-line">
+            <button onclick="downloadCurrentModelCSV()" class="btn-action btn-action-outline"
+                id="btn-download-model-csv">
+                <span>Download results.csv (Excel)</span>
+            </button>
+            <button onclick="openCurrentModelFolder()" class="btn-action btn-action-outline">
+                <span>Open Model Folder</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Selected Model Readiness Alert -->
+    <div id="dd-verdict-alert"
+        style="margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; font-size: 0.78rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); color: #10b981;">
+        <span id="dd-verdict-text">Evaluating 3-gate readiness...</span>
+        <div class="gate-pills" id="dd-gate-pills"></div>
+    </div>
+
+    <!-- Quick KPIs for Selected Model -->
+    <div class="deep-dive-kpis">
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Best Top-1 Accuracy</span>
+            <div class="dd-kpi-val" style="color: #10b981;" id="dd-kpi-top1">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Boards Tested (Line)</span>
+            <div class="dd-kpi-val" style="color: #0ea5e9;" id="dd-kpi-boards">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Inspection Correct (YOLO)</span>
+            <div class="dd-kpi-val" style="color: #10b981;" id="dd-kpi-insp-acc">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">3D Overrides (Excl.)</span>
+            <div class="dd-kpi-val" style="color: #94a3b8;" id="dd-kpi-3d-override">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Best Epoch</span>
+            <div class="dd-kpi-val" style="color: var(--primary-blue);" id="dd-kpi-best-ep">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Final Train Loss</span>
+            <div class="dd-kpi-val" style="color: #a855f7;" id="dd-kpi-tloss">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Final Val Loss</span>
+            <div class="dd-kpi-val" style="color: #0ea5e9;" id="dd-kpi-vloss">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Total Epochs</span>
+            <div class="dd-kpi-val" style="color: #f59e0b;" id="dd-kpi-total-ep">-</div>
+        </div>
+        <div class="dd-kpi-item">
+            <span class="dd-kpi-label">Training Duration</span>
+            <div class="dd-kpi-val" style="color: var(--text-secondary); font-size: 1.15rem;" id="dd-kpi-time">-</div>
+        </div>
+    </div>
+
+    <!-- Dual View: Epoch Loss/Accuracy Curve & Visual Artifacts -->
+    <div class="deep-dive-grid">
+        <!-- Epoch Curves Chart -->
+        <div class="chart-box">
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+                <h4
+                    style="font-family: 'Outfit', sans-serif; margin: 0; font-size: 0.92rem; text-transform: uppercase; color: var(--text-heading);">
+                    Epoch Convergence Curves (from results.csv)
+                </h4>
+                <div style="display: flex; align-items: center; gap: 12px; font-size: 0.72rem;">
+                    <span style="display: flex; align-items: center; gap: 4px;"><span
+                            style="width: 10px; height: 3px; background: #8b5cf6; display: inline-block;"></span> Train
+                        Loss</span>
+                    <span style="display: flex; align-items: center; gap: 4px;"><span
+                            style="width: 10px; height: 3px; background: #0ea5e9; display: inline-block;"></span> Val
+                        Loss</span>
+                    <span style="display: flex; align-items: center; gap: 4px;"><span
+                            style="width: 10px; height: 3px; background: #10b981; display: inline-block;"></span> Top-1
+                        Acc</span>
+                </div>
+            </div>
+            <div style="height: 310px; width: 100%;">
+                <canvas id="modelEpochCurveChart"></canvas>
+            </div>
+        </div>
+
+        <!-- Visual Artifacts / Confusion Matrix / Hyperparameters Tabs -->
+        <div class="chart-box">
+            <div class="tab-bar">
+                <button type="button" class="tab-btn active" onclick="switchArtifactTab('results-png', this)">Results
+                    Curves</button>
+                <button type="button" class="tab-btn" onclick="switchArtifactTab('cm-png', this)">Confusion
+                    Matrix</button>
+                <button type="button" class="tab-btn" onclick="switchArtifactTab('hyperparams', this)">Training
+                    Parameters</button>
+            </div>
+
+            <!-- Tab 1: results.png -->
+            <div class="tab-pane active" id="tab-results-png">
+                <div class="image-preview-container">
+                    <img id="img-results-png" class="image-preview-img" src="" alt="YOLO Training Results Curves"
+                        onclick="zoomImage(this.src)" title="Click to view full size">
+                    <span id="label-no-results-png"
+                        style="display:none; color: var(--text-muted); font-size: 0.8rem;">No results.png
+                        available</span>
+                </div>
+            </div>
+
+            <!-- Tab 2: confusion_matrix.png -->
+            <div class="tab-pane" id="tab-cm-png">
+                <div class="image-preview-container">
+                    <img id="img-cm-png" class="image-preview-img" src="" alt="YOLO Confusion Matrix"
+                        onclick="zoomImage(this.src)" title="Click to view full size">
+                    <span id="label-no-cm-png" style="display:none; color: var(--text-muted); font-size: 0.8rem;">No
+                        confusion_matrix.png available</span>
+                </div>
+            </div>
+
+            <!-- Tab 3: Hyperparameters -->
+            <div class="tab-pane" id="tab-hyperparams">
+                <div style="max-height: 340px; overflow-y: auto;">
+                    <table class="hyperparam-table" id="hyperparam-table-body">
+                        <tbody>
+                            <tr>
+                                <td class="hyperparam-key">Task</td>
+                                <td class="hyperparam-val" id="hp-task">classify</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Base Architecture</td>
+                                <td class="hyperparam-val" id="hp-model">yolov8n-cls.pt</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Image Size</td>
+                                <td class="hyperparam-val" id="hp-imgsz">224</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Batch Size</td>
+                                <td class="hyperparam-val" id="hp-batch">16</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Optimizer</td>
+                                <td class="hyperparam-val" id="hp-optimizer">auto</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Compute Device</td>
+                                <td class="hyperparam-val" id="hp-device">cpu</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Patience</td>
+                                <td class="hyperparam-val" id="hp-patience">20</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Configured Epochs</td>
+                                <td class="hyperparam-val" id="hp-epochs">100</td>
+                            </tr>
+                            <tr>
+                                <td class="hyperparam-key">Dataset Path</td>
+                                <td class="hyperparam-val" id="hp-data">-</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Epoch Details Table (Expandable / Paginated) -->
+    <div style="margin-top: 14px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+            <span style="font-size: 0.8rem; font-weight: 700; color: var(--text-heading); text-transform: uppercase;">
+                Epoch-by-Epoch Data Log (results.csv)
+            </span>
+            <span style="font-size: 0.74rem; color: var(--text-secondary);" id="epoch-table-count">0 epochs</span>
+        </div>
+        <div class="table-freeze-container"
+            style="max-height: 260px; overflow-y: auto !important; overflow-x: auto !important; border: 1px solid var(--glass-border); border-radius: 6px;">
+            <table class="data-table uniform-table" id="epoch-details-table">
+                <thead>
+                    <tr class="header-titles">
+                        <th>Epoch</th>
+                        <th>Elapsed Time (s)</th>
+                        <th>Train Loss</th>
+                        <th>Val Loss</th>
+                        <th>Top-1 Accuracy</th>
+                        <th>Top-5 Accuracy</th>
+                        <th>Learning Rate</th>
+                    </tr>
+                </thead>
+                <tbody id="epoch-table-body">
+                    <tr>
+                        <td colspan="7" style="text-align: center; padding: 15px; color: var(--text-muted);">Select a
+                            model to view epoch details</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- ALL MODELS MASTER MATRIX TABLE                                            -->
+<!-- ========================================================================= -->
+<div class="custom-table-card" style="margin-bottom: 30px;">
+    <div class="table-card-header">
+        <div>
+            <h2 class="table-title">YOLO Production Models Registry</h2>
+            <p class="table-subtitle">All evaluated YOLO models with 3-gate readiness validation (99%+ Train, &ge;1 Line
+                Board, &gt;80% YOLO-Only Inspection Correct &mdash; excludes 3D-override defects)</p>
+        </div>
+        <div class="filter-group-single-line">
+            <div class="verdict-filter-group" id="verdict-quick-filters">
+                <button type="button" class="verdict-filter-btn active"
+                    onclick="setVerdictQuickFilter('ALL', this)">All</button>
+                <button type="button" class="verdict-filter-btn"
+                    onclick="setVerdictQuickFilter('GOOD TO GO', this)">Good to Go</button>
+                <button type="button" class="verdict-filter-btn"
+                    onclick="setVerdictQuickFilter('PENDING LINE TEST', this)">Pending Line Test</button>
+                <button type="button" class="verdict-filter-btn" onclick="setVerdictQuickFilter('NOT READY', this)">Not
+                    Ready</button>
+            </div>
+            <input type="text" id="models-search-input" class="filter-input-compact" placeholder="Search any model..."
+                oninput="filterModelsTable()" style="width: 200px;">
+            <button onclick="resetModelsFilters()" class="btn-action btn-action-outline"
+                style="padding: 4px 10px; font-size: 0.74rem;">Clear Filter</button>
+        </div>
+    </div>
+
+    <div class="table-freeze-container"
+        style="max-height: 520px; overflow-y: auto !important; overflow-x: auto !important;">
+        <table class="data-table uniform-table" id="models-master-table">
+            <thead>
+                <tr class="header-titles">
+                    <th class="sortable-th" onclick="sortModelsTable('idx')" style="width: 40px;">
+                        <div class="th-content"><span>#</span><span class="sort-ind" id="m-sort-idx">⇅</span></div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('model')">
+                        <div class="th-content"><span>Model Name</span><span class="sort-ind" id="m-sort-model">⇅</span>
+                        </div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('best_top1_pct')">
+                        <div class="th-content"><span>Train Acc</span><span class="sort-ind"
+                                id="m-sort-best_top1_pct">⇅</span></div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('boards_tested')">
+                        <div class="th-content"><span>Boards Tested</span><span class="sort-ind"
+                                id="m-sort-boards_tested">⇅</span></div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('inspection_correct_pct')">
+                        <div class="th-content"><span>Inspection Correct</span><span class="sort-ind"
+                                id="m-sort-inspection_correct_pct">⇅</span></div>
+                    </th>
+                    <th>3-Gate Check</th>
+                    <th class="sortable-th" onclick="sortModelsTable('verdict')">
+                        <div class="th-content"><span>Readiness Verdict</span><span class="sort-ind"
+                                id="m-sort-verdict">⇅</span></div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('best_epoch')">
+                        <div class="th-content"><span>Best Epoch</span><span class="sort-ind"
+                                id="m-sort-best_epoch">⇅</span></div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('total_epochs')">
+                        <div class="th-content"><span>Total Epochs</span><span class="sort-ind"
+                                id="m-sort-total_epochs">⇅</span></div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('final_train_loss')">
+                        <div class="th-content"><span>Train Loss</span><span class="sort-ind"
+                                id="m-sort-final_train_loss">⇅</span></div>
+                    </th>
+                    <th class="sortable-th" onclick="sortModelsTable('final_val_loss')">
+                        <div class="th-content"><span>Val Loss</span><span class="sort-ind"
+                                id="m-sort-final_val_loss">⇅</span></div>
+                    </th>
+                    <th>Artifacts</th>
+                    <th style="text-align: right;">Action</th>
+                </tr>
+                <tr class="header-filters">
+                    <th></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Filter model..."
+                            oninput="setMColFilter('model', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Min Acc..."
+                            oninput="setMColFilter('best_top1_pct', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Min Boards..."
+                            oninput="setMColFilter('boards_tested', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Min Insp..."
+                            oninput="setMColFilter('inspection_correct_pct', this.value)"></th>
+                    <th></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Verdict..."
+                            oninput="setMColFilter('verdict', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Epoch..."
+                            oninput="setMColFilter('best_epoch', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Total eps..."
+                            oninput="setMColFilter('total_epochs', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Train loss..."
+                            oninput="setMColFilter('final_train_loss', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Val loss..."
+                            oninput="setMColFilter('final_val_loss', this.value)"></th>
+                    <th></th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody id="models-table-body">
+                <tr>
+                    <td colspan="13" style="text-align: center; padding: 25px; color: var(--text-muted);">Loading model
+                        registry...</td>
+                </tr>
+            </tbody>
+            <tfoot>
+                <tr class="freeze-total-row">
+                    <td colspan="2" style="font-weight: 800; color: var(--text-heading);">TOTAL: <span
+                            id="m-filtered-cnt">0</span> Models</td>
+                    <td style="font-weight: 800; color: #10b981;" id="m-avg-acc-foot">0.0%</td>
+                    <td style="font-weight: 700; color: #0ea5e9;" id="m-total-boards-foot">0</td>
+                    <td style="font-weight: 800; color: #10b981;" id="m-avg-insp-foot">-</td>
+                    <td colspan="3" style="color: var(--text-secondary);">Good to Go: <strong id="m-good-cnt-foot"
+                            style="color: #10b981;">0</strong></td>
+                    <td style="color: var(--text-secondary);"><span id="m-total-eps-foot">0</span> eps</td>
+                    <td style="color: #a855f7;" id="m-avg-tloss-foot">0.0</td>
+                    <td style="color: #0ea5e9;" id="m-avg-vloss-foot">0.0</td>
+                    <td colspan="2" style="text-align: right; color: var(--text-muted); font-size: 0.72rem;">YOLOv8
+                        Production Weights</td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+</div>
+
+<!-- Image Modal Zoom Backdrop -->
+<div class="image-modal-backdrop" id="imageZoomModal" onclick="closeImageZoom(event)">
+    <button class="image-modal-close" onclick="closeImageZoom(event)">&times;</button>
+    <img id="zoomModalImg" class="image-modal-img" src="" alt="Enlarged Visual Artifact"
+        onclick="event.stopPropagation()">
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script id="models-data-json" type="application/json">{{ models|tojson|safe }}</script>
+<script id="charts-gtg-bay-json" type="application/json">{{ charts.good_to_go_by_bay|default([])|tojson|safe }}</script>
+<script id="charts-acc-dist-json" type="application/json">{{ charts.acc_distribution|default([])|tojson|safe }}</script>
+
+<script>
+    // Global Models State
+    let ALL_MODELS = JSON.parse(document.getElementById('models-data-json').textContent || '[]');
+    let FILTERED_MODELS = [...ALL_MODELS];
+    let CURRENT_MODEL_NAME = ALL_MODELS.length > 0 ? ALL_MODELS[0].model : '';
+    let CURRENT_MODEL_DETAIL = null;
+
+    // Charts references
+    let goodToGoByBayChart = null;
+    let accDistChart = null;
+    let goodToGoChart = null;
+    let modelEpochCurveChart = null;
+
+    // Table sorting & filtering state
+    let mSortCol = 'best_top1_pct';
+    let mSortAsc = false;
+    let mColFilters = {};
+    let mVerdictQuickFilter = 'ALL';
+
+    function escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function evaluateModelGates(m) {
+        const hasTrainAcc = (m.best_top1_pct !== null && m.best_top1_pct !== undefined);
+        const trainAcc = hasTrainAcc ? Number(m.best_top1_pct) : null;
+        const boardsTested = Number(m.boards_tested || 0);
+        const inspAcc = (m.inspection_correct_pct !== null && m.inspection_correct_pct !== undefined)
+            ? Number(m.inspection_correct_pct)
+            : null;
+        const req1 = (m.req_training_acc !== undefined) ? Boolean(m.req_training_acc) : (hasTrainAcc && trainAcc >= 99.0);
+        const req2 = (m.req_line_tested !== undefined) ? Boolean(m.req_line_tested) : (boardsTested >= 1);
+        const req3 = (m.req_inspection_acc !== undefined) ? Boolean(m.req_inspection_acc) : (inspAcc !== null && inspAcc > 80.0);
+        const isGood = (m.is_good_to_go !== undefined) ? Boolean(m.is_good_to_go) : (req1 && req2 && req3);
+        let verdict = m.verdict;
+        if (!verdict) {
+            if (isGood) verdict = 'GOOD TO GO';
+            else if (req1 && !req2) verdict = 'PENDING LINE TEST';
+            else if (req1 || (hasTrainAcc && trainAcc >= 95.0)) verdict = 'MONITOR';
+            else verdict = 'NEEDS RETRAIN';
+        }
+        return { hasTrainAcc, trainAcc, boardsTested, inspAcc, req1, req2, req3, isGood, verdict };
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        initOverviewCharts();
+        renderModelsTable();
+
+        if (ALL_MODELS.length > 0) {
+            loadModelDeepDive(ALL_MODELS[0].model);
+        }
+    });
+
+    // -------------------------------------------------------------------------
+    // OVERVIEW CHARTS
+    // -------------------------------------------------------------------------
+    function initOverviewCharts() {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)';
+        const textColor = isDark ? '#94a3b8' : '#64748b';
+
+        // 1. Good to Go Models by Bay (Table + Chart Toggle + Workweek/Month Filter)
+        const bayGtgData = JSON.parse(document.getElementById('charts-gtg-bay-json').textContent || '[]');
+        window.BASE_BAY_GTG_DATA = bayGtgData;
+        window.BAY_SORT_ORDER = bayGtgData.map(d => d.bay);
+        window.BAY_GTG_COLORS = { gridColor, textColor };
+        renderGoodToGoByBayTable(bayGtgData);
+        initGoodToGoByBayChart(bayGtgData, gridColor, textColor);
+
+        // 2. Accuracy Distribution Donut Chart
+        const distData = JSON.parse(document.getElementById('charts-acc-dist-json').textContent || '[]');
+        const distLabels = distData.map(d => d.label);
+        const distCounts = distData.map(d => Number(d.count) || 0);
+        const distTotal = distCounts.reduce((acc, v) => acc + v, 0);
+
+        const distTotalEl = document.getElementById('acc-dist-total-label');
+        if (distTotalEl) {
+            distTotalEl.innerText = `Model Precision Tiers (Total: ${distTotal.toLocaleString()} models)`;
+        }
+
+        const ctx2 = document.getElementById('accDistChart').getContext('2d');
+        accDistChart = new Chart(ctx2, {
+            type: 'doughnut',
+            data: {
+                labels: distLabels,
+                datasets: [{
+                    data: distCounts,
+                    backgroundColor: ['#10b981', '#3b82f6', '#f59e0b', '#ef4444'],
+                    borderWidth: 2,
+                    borderColor: isDark ? '#1e293b' : '#ffffff'
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        position: 'right',
+                        labels: {
+                            color: textColor,
+                            font: { family: 'Outfit', size: 11, weight: '600' },
+                            padding: 12,
+                            generateLabels: function (chart) {
+                                const data = chart.data;
+                                if (!data.labels.length || !data.datasets.length) return [];
+                                const ds = data.datasets[0];
+                                return data.labels.map((label, i) => {
+                                    const val = Number(ds.data[i]) || 0;
+                                    const pct = distTotal > 0 ? ((val / distTotal) * 100).toFixed(1) : '0.0';
+                                    const meta = chart.getDatasetMeta(0);
+                                    const hidden = meta.data[i] ? meta.data[i].hidden : false;
+                                    return {
+                                        text: `${label}: ${val.toLocaleString()} (${pct}%)`,
+                                        fillStyle: ds.backgroundColor[i],
+                                        strokeStyle: ds.borderColor,
+                                        lineWidth: ds.borderWidth,
+                                        fontColor: textColor,
+                                        hidden: hidden,
+                                        index: i
+                                    };
+                                });
+                            }
+                        }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: function (ctx) {
+                                const val = Number(ctx.raw) || 0;
+                                const pct = distTotal > 0 ? ((val / distTotal) * 100).toFixed(1) : '0.0';
+                                return `${ctx.label}: ${val.toLocaleString()} models (${pct}%)`;
+                            }
+                        }
+                    }
+                },
+                cutout: '64%'
+            }
+        });
+
+        // 3. Models "Good to Go" (3 Gates) Ring Chart (exact stats from training_cache)
+        if (goodToGoChart) goodToGoChart.destroy();
+        const exactTotalModels = {{ stats.total_models|default (0)
+    }};
+    const exactGoodToGo = {{ stats.good_to_go_count|default (0) }};
+    const exactTestedInLine = {{ stats.req2_pass_count|default (0) }};
+    const exactTestedNotReady = Math.max(0, exactTestedInLine - exactGoodToGo);
+    const exactPendingLine = Math.max(0, exactTotalModels - exactTestedInLine);
+
+    const gtgLabels = ['Good to Go (3 Gates)', 'Tested (<80% or <99%)', 'Pending Line Test'];
+    const gtgCounts = [exactGoodToGo, exactTestedNotReady, exactPendingLine];
+    const gtgTotal = gtgCounts.reduce((acc, v) => acc + v, 0);
+
+    const avgTestedPctStr = "{{ stats.avg_inspection_acc|default('54.4') }}%";
+    const gtgCenterTextPlugin = {
+        id: 'gtgCenterText',
+        afterDraw(chart) {
+            const meta = chart.getDatasetMeta(0);
+            if (!meta || !meta.data || !meta.data.length) return;
+            const { x, y } = meta.data[0];
+            const { ctx } = chart;
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.font = "800 18px 'Outfit', sans-serif";
+            ctx.fillStyle = '#f59e0b';
+            ctx.fillText(avgTestedPctStr, x, y - 7);
+            ctx.font = "700 9px 'Outfit', sans-serif";
+            ctx.fillStyle = textColor;
+            ctx.fillText('AVG TESTED', x, y + 10);
+            ctx.restore();
+        }
+    };
+
+    const ctx3 = document.getElementById('goodToGoChart').getContext('2d');
+    goodToGoChart = new Chart(ctx3, {
+        type: 'doughnut',
+        plugins: [gtgCenterTextPlugin],
+        data: {
+            labels: gtgLabels,
+            datasets: [{
+                data: gtgCounts,
+                backgroundColor: ['#10b981', '#f59e0b', '#64748b'],
+                borderWidth: 2,
+                borderColor: isDark ? '#1e293b' : '#ffffff'
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    position: 'right',
+                    labels: {
+                        color: textColor,
+                        font: { family: 'Outfit', size: 11, weight: '600' },
+                        padding: 12,
+                        generateLabels: function (chart) {
+                            const data = chart.data;
+                            if (!data.labels.length || !data.datasets.length) return [];
+                            const ds = data.datasets[0];
+                            return data.labels.map((label, i) => {
+                                const val = Number(ds.data[i]) || 0;
+                                const pct = gtgTotal > 0 ? ((val / gtgTotal) * 100).toFixed(1) : '0.0';
+                                const meta = chart.getDatasetMeta(0);
+                                const hidden = meta.data[i] ? meta.data[i].hidden : false;
+                                return {
+                                    text: `${label}: ${val.toLocaleString()} (${pct}%)`,
+                                    fillStyle: ds.backgroundColor[i],
+                                    strokeStyle: ds.borderColor,
+                                    lineWidth: ds.borderWidth,
+                                    fontColor: textColor,
+                                    hidden: hidden,
+                                    index: i
+                                };
+                            });
+                        }
+                    }
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function (ctx) {
+                            const val = Number(ctx.raw) || 0;
+                            const pct = gtgTotal > 0 ? ((val / gtgTotal) * 100).toFixed(1) : '0.0';
+                            return `${ctx.label}: ${val.toLocaleString()} models (${pct}%)`;
+                        }
+                    }
+                }
+            },
+            cutout: '66%'
+        }
+    });
+    }
+
+    let bayGtgTimelineMode = 'all'; // 'all', 'ww', 'monthly'
+
+    function setBayGtgTimelineMode(mode) {
+        bayGtgTimelineMode = mode;
+        const btnMap = {
+            all: document.getElementById('bay-gtg-btn-all'),
+            ww: document.getElementById('bay-gtg-btn-ww'),
+            monthly: document.getElementById('bay-gtg-btn-monthly')
+        };
+        Object.entries(btnMap).forEach(([k, btn]) => {
+            if (btn) btn.classList.toggle('active', k === mode);
+        });
+
+        const wwWrap = document.getElementById('bay-gtg-ww-wrap');
+        const moWrap = document.getElementById('bay-gtg-month-wrap');
+        if (wwWrap) wwWrap.style.display = (mode === 'ww') ? 'block' : 'none';
+        if (moWrap) moWrap.style.display = (mode === 'monthly') ? 'block' : 'none';
+
+        if (mode === 'ww') {
+            const sel = document.getElementById('bay-gtg-ww-filter');
+            if (sel && !sel.value && sel.options.length > 0) sel.selectedIndex = 0;
+        } else if (mode === 'monthly') {
+            const sel = document.getElementById('bay-gtg-month-filter');
+            if (sel && !sel.value && sel.options.length > 0) sel.selectedIndex = 0;
+        }
+        applyBayGtgFilters();
+    }
+
+    function applyBayGtgFilters() {
+        const wwVal = (bayGtgTimelineMode === 'ww') ? (document.getElementById('bay-gtg-ww-filter')?.value || '').trim() : '';
+        const moVal = (bayGtgTimelineMode === 'monthly') ? (document.getElementById('bay-gtg-month-filter')?.value || '').trim() : '';
+
+        let bayData;
+        if (bayGtgTimelineMode === 'all' && Array.isArray(window.BASE_BAY_GTG_DATA)) {
+            bayData = window.BASE_BAY_GTG_DATA;
+        } else {
+            const filtered = ALL_MODELS.filter(m => {
+                if (bayGtgTimelineMode === 'ww' && wwVal && !(m.active_workweeks || []).includes(wwVal)) return false;
+                if (bayGtgTimelineMode === 'monthly' && moVal && !(m.active_months || []).includes(moVal)) return false;
+                return true;
+            });
+
+            const bayAgg = {};
+            let totalGtg = 0;
+            filtered.forEach(m => {
+                const g = evaluateModelGates(m);
+                const bay = m.bay || 'Unassigned';
+                if (!bayAgg[bay]) {
+                    bayAgg[bay] = {
+                        bay: bay,
+                        total_models: 0,
+                        gate1_count: 0,
+                        gate2_count: 0,
+                        good_to_go_count: 0
+                    };
+                }
+                const ba = bayAgg[bay];
+                ba.total_models += 1;
+                if (g.req1) ba.gate1_count += 1;
+                if (g.req2) ba.gate2_count += 1;
+                if (g.isGood) {
+                    ba.good_to_go_count += 1;
+                    totalGtg += 1;
+                }
+            });
+
+            const orderList = window.BAY_SORT_ORDER || [];
+            bayData = Object.keys(bayAgg)
+                .sort((a, b) => {
+                    const ia = orderList.indexOf(a);
+                    const ib = orderList.indexOf(b);
+                    if (ia !== -1 && ib !== -1) return ia - ib;
+                    if (ia !== -1) return -1;
+                    if (ib !== -1) return 1;
+                    if (a === 'Unassigned') return 1;
+                    if (b === 'Unassigned') return -1;
+                    return a.localeCompare(b, undefined, { numeric: true });
+                })
+                .map(b => {
+                    const ba = bayAgg[b];
+                    ba.pct_of_good_to_go = totalGtg > 0 ? Number(((ba.good_to_go_count / totalGtg) * 100).toFixed(1)) : 0.0;
+                    return ba;
+                });
+        }
+
+        const totalGtgBadge = bayData.reduce((acc, r) => acc + Number(r.good_to_go_count || 0), 0);
+        const badgeEl = document.getElementById('bay-gtg-total-badge');
+        if (badgeEl) {
+            badgeEl.textContent = `${totalGtgBadge} Good to Go`;
+        }
+
+        renderGoodToGoByBayTable(bayData);
+        const colors = window.BAY_GTG_COLORS || { gridColor: 'rgba(0,0,0,0.06)', textColor: '#64748b' };
+        initGoodToGoByBayChart(bayData, colors.gridColor, colors.textColor);
+    }
+
+    function switchBayGtgView(mode, btn) {
+        const tableWrap = document.getElementById('bay-gtg-table-container');
+        const chartWrap = document.getElementById('bay-gtg-chart-container');
+        if (!tableWrap || !chartWrap) return;
+
+        document.querySelectorAll('.bay-view-btn').forEach(b => b.classList.remove('active'));
+        if (btn) btn.classList.add('active');
+
+        if (mode === 'chart') {
+            tableWrap.style.display = 'none';
+            chartWrap.style.display = 'block';
+            if (goodToGoByBayChart) goodToGoByBayChart.resize();
+        } else {
+            chartWrap.style.display = 'none';
+            tableWrap.style.display = 'block';
+        }
+    }
+
+    function renderGoodToGoByBayTable(bayData) {
+        const tbody = document.getElementById('bay-gtg-tbody');
+        const tfoot = document.getElementById('bay-gtg-tfoot');
+        if (!tbody || !tfoot) return;
+
+        if (!bayData || bayData.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 24px; color: var(--text-muted);">No bay readiness data available</td></tr>';
+            tfoot.innerHTML = '';
+            return;
+        }
+
+        let sumQty = 0;
+        let sumG1 = 0;
+        let sumG2 = 0;
+        let sumGtg = 0;
+
+        tbody.innerHTML = bayData.map(row => {
+            const qty = Number(row.total_models || 0);
+            const g1 = Number(row.gate1_count || 0);
+            const g2 = Number(row.gate2_count || 0);
+            const gtg = Number(row.good_to_go_count || 0);
+            const pct = Number(row.pct_of_good_to_go || 0);
+            sumQty += qty;
+            sumG1 += g1;
+            sumG2 += g2;
+            sumGtg += gtg;
+
+            const pctWidth = Math.min(100, Math.max(0, pct));
+            return `<tr>
+                <td>${escapeHtml(row.bay)}</td>
+                <td>${qty.toLocaleString()}</td>
+                <td style="color: var(--primary-blue); font-weight: 700;">${g1.toLocaleString()}</td>
+                <td style="color: #0ea5e9; font-weight: 700;">${g2.toLocaleString()}</td>
+                <td style="color: #10b981; font-weight: 800;">${gtg.toLocaleString()}</td>
+                <td>
+                    <div class="bay-gtg-pct-cell">
+                        <div class="bay-gtg-bar-track"><div class="bay-gtg-bar-fill" style="width: ${pctWidth}%;"></div></div>
+                        <span style="min-width: 38px;">${pct.toFixed(1)}%</span>
+                    </div>
+                </td>
+            </tr>`;
+        }).join('');
+
+        const totalPct = sumGtg > 0 ? '100.0%' : '0.0%';
+        tfoot.innerHTML = `<tr>
+            <td>TOTAL (${bayData.length} Bays)</td>
+            <td>${sumQty.toLocaleString()}</td>
+            <td style="color: var(--primary-blue);">${sumG1.toLocaleString()}</td>
+            <td style="color: #0ea5e9;">${sumG2.toLocaleString()}</td>
+            <td style="color: #10b981;">${sumGtg.toLocaleString()}</td>
+            <td>${totalPct}</td>
+        </tr>`;
+    }
+
+    function initGoodToGoByBayChart(bayData, gridColor, textColor) {
+        const canvas = document.getElementById('goodToGoByBayChart');
+        if (!canvas) return;
+        if (goodToGoByBayChart) goodToGoByBayChart.destroy();
+
+        const labels = bayData.map(d => d.bay);
+        const gate1Counts = bayData.map(d => Number(d.gate1_count || 0));
+        const gate2Counts = bayData.map(d => Number(d.gate2_count || 0));
+        const gtgCounts = bayData.map(d => Number(d.good_to_go_count || 0));
+
+        goodToGoByBayChart = new Chart(canvas.getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: 'Gate 1 (>=99%)',
+                        data: gate1Counts,
+                        backgroundColor: 'rgba(59, 130, 246, 0.72)',
+                        borderColor: '#3b82f6',
+                        borderWidth: 1,
+                        borderRadius: 3
+                    },
+                    {
+                        label: 'Gate 2 (Line)',
+                        data: gate2Counts,
+                        backgroundColor: 'rgba(14, 165, 233, 0.72)',
+                        borderColor: '#0ea5e9',
+                        borderWidth: 1,
+                        borderRadius: 3
+                    },
+                    {
+                        label: 'Good to Go (3 Gates)',
+                        data: gtgCounts,
+                        backgroundColor: 'rgba(16, 185, 129, 0.85)',
+                        borderColor: '#10b981',
+                        borderWidth: 1,
+                        borderRadius: 3
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        labels: { color: textColor, font: { family: 'Outfit', size: 10, weight: '600' }, boxWidth: 10 }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            afterBody: (items) => {
+                                if (!items.length) return '';
+                                const row = bayData[items[0].dataIndex];
+                                if (!row) return '';
+                                return [
+                                    `Total Qty: ${row.total_models}`,
+                                    `% of Good to Go: ${Number(row.pct_of_good_to_go || 0).toFixed(1)}%`
+                                ];
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { display: false },
+                        ticks: { color: textColor, font: { size: 10 } }
+                    },
+                    y: {
+                        beginAtZero: true,
+                        grid: { color: gridColor },
+                        ticks: { color: textColor, precision: 0 }
+                    }
+                }
+            }
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // MODEL DEEP-DIVE LOADER
+    // -------------------------------------------------------------------------
+    function onModelDropdownChanged(modelName) {
+        if (!modelName) return;
+        loadModelDeepDive(modelName);
+    }
+
+    function selectModelForInspection(modelName) {
+        document.getElementById('model-dropdown-select').value = modelName;
+        loadModelDeepDive(modelName);
+        document.getElementById('model-deep-dive-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function loadModelDeepDive(modelName) {
+        CURRENT_MODEL_NAME = modelName;
+        document.getElementById('dd-model-name').textContent = modelName;
+
+        fetch(`/api/training/model/${encodeURIComponent(modelName)}`)
+            .then(res => res.json())
+            .then(data => {
+                if (data.status === 'ok' && data.model) {
+                    CURRENT_MODEL_DETAIL = data.model;
+                    renderModelDeepDive(data.model);
+                } else {
+                    showFormalToast(data.message || `Could not load model details for ${modelName}`, 'error');
+                }
+            })
+            .catch(err => {
+                console.error(err);
+                showFormalToast(`Error loading ${modelName}: ${err}`, 'error');
+            });
+    }
+
+    function renderModelDeepDive(m) {
+        document.getElementById('dd-model-name').textContent = m.model;
+        document.getElementById('dd-model-arch').textContent = (m.hyperparams && m.hyperparams.base_model) ? m.hyperparams.base_model : 'yolov8n-cls.pt';
+
+        // Dynamic 3-Gate Readiness Verdict Badge and Guide Message
+        const vBadge = document.getElementById('dd-model-verdict');
+        const vAlert = document.getElementById('dd-verdict-alert');
+        const vText = document.getElementById('dd-verdict-text');
+        const vPills = document.getElementById('dd-gate-pills');
+        const g = evaluateModelGates(m);
+
+        if (vBadge) {
+            if (g.isGood) {
+                vBadge.style.cssText = 'background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 800; font-size: 0.72rem; padding: 3px 10px; border-radius: 12px; letter-spacing: 0.5px;';
+                vBadge.textContent = 'GOOD TO GO';
+            } else if (g.verdict === 'PENDING LINE TEST') {
+                vBadge.style.cssText = 'background: rgba(14, 165, 233, 0.15); color: #0ea5e9; border: 1px solid rgba(14, 165, 233, 0.35); font-weight: 800; font-size: 0.72rem; padding: 3px 10px; border-radius: 12px;';
+                vBadge.textContent = 'PENDING LINE TEST';
+            } else if (g.verdict === 'MONITOR') {
+                vBadge.style.cssText = 'background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.35); font-weight: 800; font-size: 0.72rem; padding: 3px 10px; border-radius: 12px;';
+                vBadge.textContent = 'MONITOR';
+            } else {
+                vBadge.style.cssText = 'background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); font-weight: 800; font-size: 0.72rem; padding: 3px 10px; border-radius: 12px;';
+                vBadge.textContent = 'NEEDS RETRAIN';
+            }
+        }
+        if (vAlert && vText) {
+            const yoloBoards = Number(m.yolo_boards_tested || 0);
+            const ov3dImgs = Number(m.override_3d_images || 0);
+            const ov3dOnlyBoards = Number(m.override_3d_only_boards || 0);
+            const is3dOnly = (g.boardsTested > 0 && yoloBoards === 0);
+            const inspDisplay = g.inspAcc !== null ? `${g.inspAcc}%` : (is3dOnly ? 'N/A (3D Only)' : 'No line data');
+            const ovNote = ov3dImgs > 0
+                ? ` (excl. ${ov3dImgs.toLocaleString()} 3D override${ov3dImgs === 1 ? '' : 's'}${ov3dOnlyBoards > 0 ? `, ${ov3dOnlyBoards.toLocaleString()} 3D-only board${ov3dOnlyBoards === 1 ? '' : 's'}` : ''})`
+                : '';
+            const trainDisplay = g.hasTrainAcc ? `${g.trainAcc}%` : 'Assumed &ge;99% (.pt)';
+            if (g.isGood) {
+                vAlert.style.cssText = 'margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; font-size: 0.78rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); color: #10b981;';
+                vText.innerHTML = `<strong>Model Readiness: GOOD TO GO.</strong> Train Top-1: <strong>${trainDisplay}</strong>, Line Tested: <strong>${g.boardsTested.toLocaleString()} boards</strong> (&ge;1), Inspection Correct (YOLO-only): <strong>${inspDisplay}</strong> (&gt;80%)${ovNote}.`;
+            } else if (g.verdict === 'PENDING LINE TEST') {
+                vAlert.style.cssText = 'margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; font-size: 0.78rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: rgba(14, 165, 233, 0.08); border: 1px solid rgba(14, 165, 233, 0.25); color: #0ea5e9;';
+                vText.innerHTML = `<strong>Model Readiness: PENDING LINE TEST.</strong> Gate 1 passed (<strong>${trainDisplay}</strong>), but <strong>0 boards</strong> have been tested in line yet.`;
+            } else if (g.verdict === 'MONITOR') {
+                vAlert.style.cssText = 'margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; font-size: 0.78rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: rgba(245, 158, 11, 0.08); border: 1px solid rgba(245, 158, 11, 0.25); color: #f59e0b;';
+                vText.innerHTML = `<strong>Model Readiness: MONITOR.</strong> Train Top-1: <strong>${trainDisplay}</strong>, Boards Tested: <strong>${g.boardsTested.toLocaleString()}</strong>, Inspection Correct (YOLO-only): <strong>${inspDisplay}</strong>${ovNote}. Not all 3 gates met.`;
+            } else {
+                vAlert.style.cssText = 'margin-bottom: 16px; padding: 10px 14px; border-radius: 6px; font-size: 0.78rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; background: rgba(239, 68, 68, 0.08); border: 1px solid rgba(239, 68, 68, 0.25); color: #ef4444;';
+                vText.innerHTML = `<strong>Model Readiness: NEEDS RETRAIN.</strong> Train Top-1: <strong>${trainDisplay}</strong> (&lt;95.0%). Recommend gathering more defect samples or retraining.`;
+            }
+        }
+        if (vPills) {
+            const pillTrain = g.hasTrainAcc ? `${g.trainAcc}%` : 'Weight .pt';
+            const is3dOnly = (g.boardsTested > 0 && Number(m.yolo_boards_tested || 0) === 0);
+            const pillInsp = g.inspAcc !== null ? `${g.inspAcc}%` : (is3dOnly ? 'N/A (3D Only)' : 'N/A');
+            vPills.innerHTML = `
+                <span class="gate-pill ${g.req1 ? 'pass' : 'fail'}">${g.req1 ? '✓' : '✕'} 1. Train &ge;99% (${pillTrain})</span>
+                <span class="gate-pill ${g.req2 ? 'pass' : 'fail'}">${g.req2 ? '✓' : '✕'} 2. Line &ge;1 Board (${g.boardsTested})</span>
+                <span class="gate-pill ${g.req3 ? 'pass' : 'fail'}" title="Gate 3: YOLO-only inspection accuracy (excludes 3D-override defects)">${g.req3 ? '✓' : '✕'} 3. Insp &gt;80% (${pillInsp})</span>
+            `;
+        }
+
+        // KPIs
+        document.getElementById('dd-kpi-top1').textContent = g.hasTrainAcc ? `${m.best_top1_pct}%` : 'Weight .pt';
+        document.getElementById('dd-kpi-boards').textContent = g.boardsTested.toLocaleString();
+        const inspEl = document.getElementById('dd-kpi-insp-acc');
+        const ddYoloBoards = Number(m.yolo_boards_tested || 0);
+        const ddIs3dOnly = (g.boardsTested > 0 && ddYoloBoards === 0);
+        const ddOvImgs = Number(m.override_3d_images || 0);
+        const ddOvOnlyBoards = Number(m.override_3d_only_boards || 0);
+        inspEl.textContent = g.inspAcc !== null ? `${g.inspAcc}%` : (ddIs3dOnly ? 'N/A (3D Only)' : 'N/A');
+        inspEl.style.color = g.req3 ? '#10b981' : (g.inspAcc !== null ? '#ef4444' : 'var(--text-muted)');
+        inspEl.title = ddOvImgs > 0
+            ? `YOLO-only boards: ${ddYoloBoards.toLocaleString()} (excluded ${ddOvImgs.toLocaleString()} 3D-override images)`
+            : 'YOLO-only Gate 3 accuracy ';
+        const ovEl = document.getElementById('dd-kpi-3d-override');
+        if (ovEl) {
+            ovEl.textContent = ddOvOnlyBoards > 0
+                ? `${ddOvImgs.toLocaleString()} (${ddOvOnlyBoards}b)`
+                : ddOvImgs.toLocaleString();
+            ovEl.title = `${ddOvImgs.toLocaleString()} 3D-override defect image(s) excluded from Gate 3` +
+                (ddOvOnlyBoards > 0 ? `; ${ddOvOnlyBoards.toLocaleString()} board(s) contained only 3D-override defects` : '');
+        }
+        document.getElementById('dd-kpi-best-ep').textContent = m.best_epoch ? `Epoch ${m.best_epoch}` : '-';
+        document.getElementById('dd-kpi-tloss').textContent = (m.final_train_loss !== null && m.final_train_loss !== undefined) ? m.final_train_loss : '-';
+        document.getElementById('dd-kpi-vloss').textContent = (m.final_val_loss !== null && m.final_val_loss !== undefined) ? m.final_val_loss : '-';
+        document.getElementById('dd-kpi-total-ep').textContent = m.total_epochs ? `${m.total_epochs} eps` : '-';
+        document.getElementById('dd-kpi-time').textContent = m.duration_str || '-';
+
+        // Render Artifact Images
+        const imgResults = document.getElementById('img-results-png');
+        const labelNoResults = document.getElementById('label-no-results-png');
+        if (m.has_results_png) {
+            imgResults.src = `/training/artifact/${encodeURIComponent(m.model)}/results.png?t=${Date.now()}`;
+            imgResults.style.display = 'block';
+            labelNoResults.style.display = 'none';
+        } else {
+            imgResults.style.display = 'none';
+            labelNoResults.style.display = 'block';
+        }
+
+        const imgCm = document.getElementById('img-cm-png');
+        const labelNoCm = document.getElementById('label-no-cm-png');
+        if (m.has_cm_png) {
+            imgCm.src = `/training/artifact/${encodeURIComponent(m.model)}/confusion_matrix.png?t=${Date.now()}`;
+            imgCm.style.display = 'block';
+            labelNoCm.style.display = 'none';
+        } else {
+            imgCm.style.display = 'none';
+            labelNoCm.style.display = 'block';
+        }
+
+        // Hyperparameters
+        const hp = m.hyperparams || {};
+        document.getElementById('hp-task').textContent = hp.task || 'classify';
+        document.getElementById('hp-model').textContent = hp.base_model || 'yolov8n-cls.pt';
+        document.getElementById('hp-imgsz').textContent = hp.imgsz || '224';
+        document.getElementById('hp-batch').textContent = hp.batch || '16';
+        document.getElementById('hp-optimizer').textContent = hp.optimizer || 'auto';
+        document.getElementById('hp-device').textContent = hp.device || 'cpu';
+        document.getElementById('hp-patience').textContent = hp.patience || '20';
+        document.getElementById('hp-epochs').textContent = hp.epochs || '100';
+        document.getElementById('hp-data').textContent = hp.data || '-';
+
+        // Render Interactive Epoch Curve Chart
+        renderEpochCurveChart(m.epochs_data || []);
+
+        // Render Epoch Table
+        renderEpochTable(m.epochs_data || []);
+    }
+
+    function renderEpochCurveChart(epochsData) {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const gridColor = isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.06)';
+        const textColor = isDark ? '#94a3b8' : '#64748b';
+
+        const labels = epochsData.map(d => `Ep ${d.epoch}`);
+        const tLoss = epochsData.map(d => d.train_loss);
+        const vLoss = epochsData.map(d => d.val_loss);
+        const top1 = epochsData.map(d => (d.accuracy_top1 * 100).toFixed(2));
+
+        if (modelEpochCurveChart) {
+            modelEpochCurveChart.destroy();
+        }
+
+        const ctx = document.getElementById('modelEpochCurveChart').getContext('2d');
+        modelEpochCurveChart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: labels,
+                datasets: [
+                    {
+                        label: 'Train Loss',
+                        data: tLoss,
+                        borderColor: '#8b5cf6',
+                        backgroundColor: 'rgba(139, 92, 246, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2,
+                        yAxisID: 'yLoss'
+                    },
+                    {
+                        label: 'Val Loss',
+                        data: vLoss,
+                        borderColor: '#0ea5e9',
+                        backgroundColor: 'rgba(14, 165, 233, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.25,
+                        pointRadius: 2,
+                        yAxisID: 'yLoss'
+                    },
+                    {
+                        label: 'Top-1 Accuracy (%)',
+                        data: top1,
+                        borderColor: '#10b981',
+                        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+                        borderWidth: 2.5,
+                        tension: 0.2,
+                        pointRadius: 3,
+                        pointBackgroundColor: '#10b981',
+                        yAxisID: 'yAcc'
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: {
+                    mode: 'index',
+                    intersect: false
+                },
+                plugins: {
+                    legend: {
+                        display: false
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: function (context) {
+                                let label = context.dataset.label || '';
+                                if (label.includes('Acc')) {
+                                    return `${label}: ${context.parsed.y}%`;
+                                }
+                                return `${label}: ${context.parsed.y}`;
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        grid: { display: false },
+                        ticks: { color: textColor, font: { size: 10 }, maxTicksLimit: 20 }
+                    },
+                    yLoss: {
+                        type: 'linear',
+                        position: 'left',
+                        grid: { color: gridColor },
+                        ticks: { color: textColor }
+                    },
+                    yAcc: {
+                        type: 'linear',
+                        position: 'right',
+                        min: 80,
+                        max: 100,
+                        grid: { drawOnChartArea: false },
+                        ticks: { color: textColor, callback: (v) => v + '%' }
+                    }
+                }
+            }
+        });
+    }
+
+    function renderEpochTable(epochs) {
+        const tbody = document.getElementById('epoch-table-body');
+        document.getElementById('epoch-table-count').textContent = `${epochs.length} epochs`;
+
+        if (!epochs || epochs.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 15px; color: var(--text-muted);">No epoch records in results.csv</td></tr>`;
+            return;
+        }
+
+        let html = '';
+        epochs.forEach(ep => {
+            const top1Pct = (ep.accuracy_top1 * 100).toFixed(2);
+            const top5Pct = (ep.accuracy_top5 * 100).toFixed(2);
+            html += `
+                <tr>
+                    <td style="font-weight: 700; color: var(--text-heading);">${ep.epoch}</td>
+                    <td style="color: var(--text-secondary); font-family: monospace;">${ep.time}s</td>
+                    <td style="color: #8b5cf6; font-family: monospace;">${ep.train_loss}</td>
+                    <td style="color: #0ea5e9; font-family: monospace;">${ep.val_loss}</td>
+                    <td style="color: #10b981; font-weight: 700;">${top1Pct}%</td>
+                    <td style="color: var(--text-secondary);">${top5Pct}%</td>
+                    <td style="color: var(--text-muted); font-family: monospace; font-size: 0.72rem;">${ep.lr_pg0 != null ? ep.lr_pg0.toFixed(7) : '-'}</td>
+                </tr>
+            `;
+        });
+        tbody.innerHTML = html;
+    }
+
+    function switchArtifactTab(tabId, btnEl) {
+        document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+
+        const targetPane = document.getElementById(`tab-${tabId}`);
+        if (targetPane) targetPane.classList.add('active');
+
+        if (btnEl) btnEl.classList.add('active');
+    }
+
+    // -------------------------------------------------------------------------
+    // MASTER MODELS TABLE
+    // -------------------------------------------------------------------------
+    function renderModelsTable() {
+        const tbody = document.getElementById('models-table-body');
+        let data = [...FILTERED_MODELS];
+
+        // Sort
+        data.sort((a, b) => {
+            let va = a[mSortCol];
+            let vb = b[mSortCol];
+            if (mSortCol === 'inspection_correct_pct' || mSortCol === 'best_top1_pct' || mSortCol === 'final_train_loss' || mSortCol === 'final_val_loss') {
+                va = (va === null || va === undefined) ? -1 : Number(va);
+                vb = (vb === null || vb === undefined) ? -1 : Number(vb);
+            } else {
+                if (va === undefined || va === null) va = '';
+                if (vb === undefined || vb === null) vb = '';
+                if (typeof va === 'string') va = va.toLowerCase();
+                if (typeof vb === 'string') vb = vb.toLowerCase();
+            }
+            if (va < vb) return mSortAsc ? -1 : 1;
+            if (va > vb) return mSortAsc ? 1 : -1;
+            return 0;
+        });
+
+        document.getElementById('m-filtered-cnt').textContent = data.length;
+        if (data.length > 0) {
+            const csvModels = data.filter(cur => cur.best_top1_pct !== null && cur.best_top1_pct !== undefined);
+            const avgAcc = csvModels.length > 0
+                ? (csvModels.reduce((acc, cur) => acc + Number(cur.best_top1_pct), 0) / csvModels.length).toFixed(2) + '%'
+                : '-';
+            const totalBoards = data.reduce((acc, cur) => acc + (cur.boards_tested || 0), 0);
+            const testedModels = data.filter(cur => cur.inspection_correct_pct !== null && cur.inspection_correct_pct !== undefined);
+            const avgInsp = testedModels.length > 0
+                ? (testedModels.reduce((acc, cur) => acc + Number(cur.inspection_correct_pct), 0) / testedModels.length).toFixed(1) + '%'
+                : '-';
+            const goodCnt = data.filter(cur => evaluateModelGates(cur).isGood).length;
+            const totalEps = data.reduce((acc, cur) => acc + (cur.total_epochs || 0), 0);
+            const avgTLoss = csvModels.length > 0
+                ? (csvModels.reduce((acc, cur) => acc + Number(cur.final_train_loss || 0), 0) / csvModels.length).toFixed(4)
+                : '-';
+            const avgVLoss = csvModels.length > 0
+                ? (csvModels.reduce((acc, cur) => acc + Number(cur.final_val_loss || 0), 0) / csvModels.length).toFixed(4)
+                : '-';
+
+            document.getElementById('m-avg-acc-foot').textContent = avgAcc;
+            document.getElementById('m-total-boards-foot').textContent = totalBoards.toLocaleString();
+            document.getElementById('m-avg-insp-foot').textContent = avgInsp;
+            document.getElementById('m-good-cnt-foot').textContent = goodCnt;
+            document.getElementById('m-total-eps-foot').textContent = totalEps.toLocaleString();
+            document.getElementById('m-avg-tloss-foot').textContent = avgTLoss;
+            document.getElementById('m-avg-vloss-foot').textContent = avgVLoss;
+        } else {
+            document.getElementById('m-avg-acc-foot').textContent = '0.0%';
+            document.getElementById('m-total-boards-foot').textContent = '0';
+            document.getElementById('m-avg-insp-foot').textContent = '-';
+            document.getElementById('m-good-cnt-foot').textContent = '0';
+            document.getElementById('m-total-eps-foot').textContent = '0';
+            document.getElementById('m-avg-tloss-foot').textContent = '0.0';
+            document.getElementById('m-avg-vloss-foot').textContent = '0.0';
+        }
+
+        if (data.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="13" style="text-align: center; padding: 25px; color: var(--text-muted);">No models match filter criteria</td></tr>`;
+            return;
+        }
+
+        let html = '';
+        data.forEach((m, idx) => {
+            const g = evaluateModelGates(m);
+            const safeModelAttr = escapeHtml(m.model);
+            let verdictBadge = '';
+            if (g.isGood) {
+                verdictBadge = `<span class="status-badge" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.35); font-weight: 800; font-size: 0.70rem; padding: 2px 7px; border-radius: 10px;">GOOD TO GO</span>`;
+            } else if (g.verdict === 'PENDING LINE TEST') {
+                verdictBadge = `<span class="status-badge" style="background: rgba(14, 165, 233, 0.15); color: #0ea5e9; border: 1px solid rgba(14, 165, 233, 0.35); font-weight: 700; font-size: 0.70rem; padding: 2px 7px; border-radius: 10px;">PENDING LINE</span>`;
+            } else if (g.verdict === 'MONITOR') {
+                verdictBadge = `<span class="status-badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.35); font-weight: 700; font-size: 0.70rem; padding: 2px 7px; border-radius: 10px;">MONITOR</span>`;
+            } else {
+                verdictBadge = `<span class="status-badge" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.35); font-weight: 700; font-size: 0.70rem; padding: 2px 7px; border-radius: 10px;">RETRAIN</span>`;
+            }
+            const trainAccDisplay = g.hasTrainAcc
+                ? `<span style="color: ${g.req1 ? '#10b981' : '#f59e0b'}; font-weight: 800;">${m.best_top1_pct}%</span>`
+                : `<span style="color: #10b981; font-weight: 700; font-size: 0.74rem;" title="Trained .pt weight present in network weights folder">Weight .pt</span>`;
+            const boardsDisplay = g.boardsTested > 0
+                ? `<span style="color: #0ea5e9; font-weight: 700;">${g.boardsTested.toLocaleString()}</span>`
+                : `<span style="color: var(--text-muted);">0</span>`;
+            const yoloBoards = Number(m.yolo_boards_tested || 0);
+            const ov3dImgs = Number(m.override_3d_images || 0);
+            const is3dOnly = (g.boardsTested > 0 && yoloBoards === 0);
+            const ovSub = ov3dImgs > 0
+                ? `<div style="font-size: 0.65rem; color: var(--text-muted); font-weight: 600;" title="${ov3dImgs.toLocaleString()} forced 3D-override image(s) excluded from Gate 3">excl. ${ov3dImgs.toLocaleString()} 3D</div>`
+                : '';
+            const inspDisplay = g.inspAcc !== null
+                ? `<span style="color: ${g.req3 ? '#10b981' : '#ef4444'}; font-weight: 800;" title="YOLO-only boards: ${yoloBoards.toLocaleString()}${ov3dImgs > 0 ? ' (excl. ' + ov3dImgs.toLocaleString() + ' 3D overrides)' : ''}">${g.inspAcc}%</span>${ovSub}`
+                : (is3dOnly
+                    ? `<span style="color: var(--text-muted); font-weight: 700; font-size: 0.72rem;" title="All ${g.boardsTested} board(s) contained only forced 3D-override defects">N/A (3D Only)</span>${ovSub}`
+                    : `<span style="color: var(--text-muted);">N/A</span>`);
+            const gatePills = `
+                <div class="gate-pills">
+                    <span class="gate-pill ${g.req1 ? 'pass' : 'fail'}" title="Gate 1: Training Accuracy >= 99% (or .pt in weights)">99%</span>
+                    <span class="gate-pill ${g.req2 ? 'pass' : 'fail'}" title="Gate 2: Tested in Line >= 1 Board">Line</span>
+                    <span class="gate-pill ${g.req3 ? 'pass' : 'fail'}" title="Gate 3: Inspection Result > 80% Correct (YOLO-only; excludes 3D-override defects)">&gt;80%</span>
+                </div>
+            `;
+
+            html += `
+                <tr style="cursor: pointer;" data-model="${safeModelAttr}" onclick="selectModelForInspection(this.dataset.model)">
+                    <td style="color: var(--text-muted); font-size: 0.72rem;">${idx + 1}</td>
+                    <td>
+                        <strong style="color: var(--text-heading); font-size: 0.84rem;">${safeModelAttr}</strong>
+                    </td>
+                    <td>${trainAccDisplay}</td>
+                    <td>${boardsDisplay}</td>
+                    <td>${inspDisplay}</td>
+                    <td>${gatePills}</td>
+                    <td>${verdictBadge}</td>
+                    <td style="color: var(--primary-blue); font-weight: 600;">${m.best_epoch ? 'Epoch ' + m.best_epoch : '-'}</td>
+                    <td style="color: var(--text-primary); font-weight: 600;">${m.total_epochs ? m.total_epochs + ' eps' : '-'}</td>
+                    <td style="color: #8b5cf6; font-family: monospace;">${m.final_train_loss != null ? m.final_train_loss : '-'}</td>
+                    <td style="color: #0ea5e9; font-family: monospace;">${m.final_val_loss != null ? m.final_val_loss : '-'}</td>
+                    <td>
+                        <div style="display: flex; gap: 4px;">
+                            ${m.has_weights ? '<span class="status-badge done" title="Trained .pt weight present">PT</span>' : ''}
+                            ${m.has_csv ? '<span class="status-badge done" title="results.csv present">CSV</span>' : ''}
+                            ${m.has_yaml ? '<span class="status-badge prd" title="args.yaml present">YAML</span>' : ''}
+                            ${m.has_results_png ? '<span class="status-badge new" title="results.png present">PNG</span>' : ''}
+                            ${m.has_cm_png ? '<span class="status-badge pass" title="confusion_matrix.png present">CM</span>' : ''}
+                        </div>
+                    </td>
+                    <td style="text-align: right;" onclick="event.stopPropagation()">
+                        <div style="display: inline-flex; gap: 6px;">
+                            <button data-model="${safeModelAttr}" onclick="selectModelForInspection(this.dataset.model)" class="btn-action btn-action-outline" style="padding: 3px 8px; font-size: 0.70rem;" title="View Deep Dive">Inspect</button>
+                            <a href="/training/download/${encodeURIComponent(m.model)}/results.csv" class="btn-action btn-action-outline" style="padding: 3px 8px; font-size: 0.70rem;" title="Download results.csv">CSV</a>
+                            <button data-model="${safeModelAttr}" onclick="openSpecificModelFolder(this.dataset.model)" class="btn-action btn-action-outline" style="padding: 3px 6px; font-size: 0.70rem;" title="Open in Windows Explorer">Dir</button>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        });
+        tbody.innerHTML = html;
+    }
+
+    function setVerdictQuickFilter(mode, btnEl) {
+        mVerdictQuickFilter = mode;
+        document.querySelectorAll('#verdict-quick-filters .verdict-filter-btn').forEach(b => b.classList.remove('active'));
+        if (btnEl) btnEl.classList.add('active');
+        filterModelsTable();
+    }
+
+    function filterModelsTable() {
+        const query = document.getElementById('models-search-input').value.toLowerCase().trim();
+        FILTERED_MODELS = ALL_MODELS.filter(m => {
+            const g = evaluateModelGates(m);
+
+            // Quick verdict filter
+            if (mVerdictQuickFilter === 'GOOD TO GO' && !g.isGood) return false;
+            if (mVerdictQuickFilter === 'PENDING LINE TEST' && g.verdict !== 'PENDING LINE TEST') return false;
+            if (mVerdictQuickFilter === 'NOT READY' && g.isGood) return false;
+
+            // General query
+            if (query && !m.model.toLowerCase().includes(query)) return false;
+
+            // Column filters
+            for (let col in mColFilters) {
+                const val = mColFilters[col].toLowerCase().trim();
+                if (!val) continue;
+                if (col === 'best_top1_pct') {
+                    const num = parseFloat(val);
+                    if (!isNaN(num) && (g.trainAcc === null || g.trainAcc < num)) return false;
+                } else if (col === 'boards_tested') {
+                    const num = parseInt(val, 10);
+                    if (!isNaN(num) && g.boardsTested < num) return false;
+                } else if (col === 'inspection_correct_pct') {
+                    const num = parseFloat(val);
+                    if (!isNaN(num) && (g.inspAcc === null || g.inspAcc < num)) return false;
+                } else if (col === 'verdict') {
+                    if (!g.verdict.toLowerCase().includes(val)) return false;
+                } else if (col === 'best_epoch') {
+                    if (String(m.best_epoch) !== val) return false;
+                } else if (col === 'total_epochs') {
+                    const num = parseInt(val, 10);
+                    if (!isNaN(num) && m.total_epochs < num) return false;
+                } else if (col === 'final_train_loss') {
+                    if (String(m.final_train_loss).indexOf(val) === -1) return false;
+                } else if (col === 'final_val_loss') {
+                    if (String(m.final_val_loss).indexOf(val) === -1) return false;
+                } else {
+                    if (!String(m[col] || '').toLowerCase().includes(val)) return false;
+                }
+            }
+            return true;
+        });
+        renderModelsTable();
+    }
+
+    function setMColFilter(col, val) {
+        if (!val) delete mColFilters[col];
+        else mColFilters[col] = val;
+        filterModelsTable();
+    }
+
+    function resetModelsFilters() {
+        document.getElementById('models-search-input').value = '';
+        mColFilters = {};
+        mVerdictQuickFilter = 'ALL';
+        document.querySelectorAll('#verdict-quick-filters .verdict-filter-btn').forEach((b, i) => {
+            b.classList.toggle('active', i === 0);
+        });
+        document.querySelectorAll('.header-filters .col-filter-input').forEach(i => i.value = '');
+        FILTERED_MODELS = [...ALL_MODELS];
+        renderModelsTable();
+    }
+
+    function sortModelsTable(col) {
+        if (mSortCol === col) {
+            mSortAsc = !mSortAsc;
+        } else {
+            mSortCol = col;
+            mSortAsc = false;
+        }
+
+        // Update sort indicator icons
+        ['idx', 'model', 'best_top1_pct', 'boards_tested', 'inspection_correct_pct', 'verdict', 'best_epoch', 'total_epochs', 'final_train_loss', 'final_val_loss'].forEach(c => {
+            const el = document.getElementById(`m-sort-${c}`);
+            if (el) el.textContent = '⇅';
+        });
+        const activeEl = document.getElementById(`m-sort-${col}`);
+        if (activeEl) activeEl.textContent = mSortAsc ? '▲' : '▼';
+
+        renderModelsTable();
+    }
+
+    // -------------------------------------------------------------------------
+    // ACTIONS & INTEGRATIONS
+    // -------------------------------------------------------------------------
+    function downloadCurrentModelCSV() {
+        if (!CURRENT_MODEL_NAME) return;
+        window.location.href = `/training/download/${encodeURIComponent(CURRENT_MODEL_NAME)}/results.csv`;
+    }
+
+    function openTrainingNetworkFolder() {
+        const path = {{ training_dir| tojson
+    }};
+    fetch('/api/open_folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: path })
+    })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                showFormalToast('Opened Training Metrics folder in Windows Explorer', 'success');
+            } else {
+                showFormalToast(data.message, 'error');
+            }
+        })
+        .catch(err => showFormalToast(err.toString(), 'error'));
+    }
+
+    function openCurrentModelFolder() {
+        if (!CURRENT_MODEL_NAME) return;
+        openSpecificModelFolder(CURRENT_MODEL_NAME);
+    }
+
+    function openSpecificModelFolder(modelName) {
+        const basePath = {{ training_dir| tojson
+    }};
+    const targetPath = `${basePath}\\${modelName}`;
+    fetch('/api/open_folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: targetPath })
+    })
+        .then(res => res.json())
+        .then(data => {
+            if (data.success) {
+                showFormalToast(`Opened ${modelName} in File Explorer`, 'success');
+            } else {
+                showFormalToast(data.message, 'error');
+            }
+        })
+        .catch(err => showFormalToast(err.toString(), 'error'));
+    }
+
+    function refreshTrainingData() {
+        const spinner = document.getElementById('training-spinner');
+        const btn = document.getElementById('btn-refresh-training');
+        spinner.style.display = 'inline-block';
+        btn.disabled = true;
+
+        fetch('/api/training/refresh', { method: 'POST' })
+            .then(res => res.json())
+            .then(data => {
+                spinner.style.display = 'none';
+                btn.disabled = false;
+                if (data.status === 'ok') {
+                    showFormalToast(`Refreshed ${data.count} models successfully!`, 'success');
+                    setTimeout(() => location.reload(), 800);
+                } else {
+                    showFormalToast(`Refresh error: ${data.error}`, 'error');
+                }
+            })
+            .catch(err => {
+                spinner.style.display = 'none';
+                btn.disabled = false;
+                showFormalToast(err.toString(), 'error');
+            });
+    }
+
+    function exportAllModelsCSV() {
+        if (!FILTERED_MODELS || FILTERED_MODELS.length === 0) {
+            showFormalToast('No models to export', 'error');
+            return;
+        }
+
+        let csv = 'Model,Verdict,Good To Go,Train Top-1 Acc (%),Boards Tested,YOLO Boards (Gate 3),3D Override Images (Excluded),Inspection Correct (%),Total Epochs,Best Epoch,Final Train Loss,Final Val Loss,Duration (s),CSV,YAML,PNG,ConfusionMatrix\n';
+        FILTERED_MODELS.forEach(m => {
+            const g = evaluateModelGates(m);
+            const trainVal = g.hasTrainAcc ? m.best_top1_pct : 'Weight .pt (Assumed >=99%)';
+            const yoloBoards = Number(m.yolo_boards_tested || 0);
+            const ov3dImgs = Number(m.override_3d_images || 0);
+            const inspVal = g.inspAcc !== null ? g.inspAcc : (g.boardsTested > 0 && yoloBoards === 0 ? 'N/A (3D Only)' : '');
+            const tLossVal = m.final_train_loss != null ? m.final_train_loss : '';
+            const vLossVal = m.final_val_loss != null ? m.final_val_loss : '';
+            csv += `"${m.model}","${g.verdict}",${g.isGood},"${trainVal}",${g.boardsTested},${yoloBoards},${ov3dImgs},"${inspVal}",${m.total_epochs},${m.best_epoch},${tLossVal},${vLossVal},${m.total_time_sec},${m.has_csv},${m.has_yaml},${m.has_results_png},${m.has_cm_png}\n`;
+        });
+
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `YOLO_Training_Models_Summary_${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showFormalToast('Exported models summary to CSV', 'success');
+    }
+
+    // Modal Image Zoom
+    function zoomImage(src) {
+        if (!src) return;
+        document.getElementById('zoomModalImg').src = src;
+        document.getElementById('imageZoomModal').classList.add('show');
+    }
+
+    function closeImageZoom(event) {
+        document.getElementById('imageZoomModal').classList.remove('show');
+    }
+</script>
+{% endblock %}

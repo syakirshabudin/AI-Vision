@@ -2,6 +2,7 @@ import os
 import sys
 import shutil
 import random
+import re
 import datetime
 import threading
 import concurrent.futures
@@ -10,6 +11,7 @@ import gc
 import stat
 import time
 import csv
+from collections import defaultdict
 import xml.etree.ElementTree as ET
 from xml.dom import minidom
 from pathlib import Path
@@ -66,14 +68,26 @@ PROJECT_LEARNING_PATHS = [
     r"\\mypenm0vdspc01\vdspc_image\pennypro03_Project Learning1",
 ]
 ACTIVE_LEARNING = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Active Learning"
+GOOD_TEMPLATE_BASE = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Good Template Learning"
 GOOD_TEMPLATE = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Good Template Learning\GOOD_SAMPLE"
+EXCLUDED_MACHINES = {"MY13500075", "MY13500074"}
+BOARD_READINESS_TARGET = 10
+PASS_LIKE_STATUSES = {
+    "PASS",
+    "P",
+    "MANUAL_JEMMS_PASS",
+    "PASS_MANUAL_JEMMS",
+    "PASS_MANUAL_VERIFIED",
+    "MANUAL PASS",
+}
 
 FC_FOLDER = "False Call"
 TC_FOLDER = "True Call"
 IMG_EXT = (".jpg", ".jpeg", ".png", ".bmp")
+DEFAULT_MAX_IMAGES_PER_CRD = 15
 
 
-def convert_results_csv_to_xml(
+def convert_results_csv_to_xml( 
     csv_path: str, xml_path: str, model_name: str = ""
 ) -> bool:
     """Parses YOLO training results.csv and writes a formatted, comprehensive XML document."""
@@ -187,15 +201,13 @@ def find_model_folder(base_dir: str, model_name: str) -> str:
     exact = os.path.join(base_dir, model_name)
     if os.path.isdir(exact):
         return exact
-    # 2. Fuzzy match (normalize separators and case)
+    # 2. Fuzzy match using os.scandir (avoids per-entry SMB stat calls)
     target = _normalize(model_name)
     try:
-        for entry in os.listdir(base_dir):
-            if (
-                os.path.isdir(os.path.join(base_dir, entry))
-                and _normalize(entry) == target
-            ):
-                return os.path.join(base_dir, entry)
+        with os.scandir(base_dir) as it:
+            for entry in it:
+                if _normalize(entry.name) == target and entry.is_dir():
+                    return entry.path
     except Exception:
         pass
     return ""
@@ -207,22 +219,216 @@ def count_images(folder: str) -> int:
     return sum(1 for f in os.listdir(folder) if f.lower().endswith(IMG_EXT))
 
 
-def find_good_template_folder(model_name: str) -> str:
-    if not os.path.exists(GOOD_TEMPLATE):
-        return ""
-    direct = find_model_folder(GOOD_TEMPLATE, model_name)
-    if direct:
-        return direct
+def _normalize_class_folder(folder_name: str) -> "str | None":
+    """Map class folder variants (e.g. 'False Call', 'FC', 'True Call', 'TC') to canonical class names."""
+    norm = (
+        (folder_name or "")
+        .strip()
+        .lower()
+        .replace(" ", "")
+        .replace("_", "")
+        .replace("-", "")
+    )
+    if norm in ("falsecall", "fc"):
+        return "falsecall"
+    if norm in ("truecall", "tc"):
+        return "truecall"
+    return None
+
+
+def extract_crd(filename: str) -> str:
+    """
+    Extract a normalized lowercase Component Reference Designator (CRD),
+    e.g. 'cr200', 'u46', 'c180', 'r567', 'rp8', 'at32', 'j2', 'p5', 'r822', 'cr1',
+    from AOI image filenames across Project Learning and Good Template Learning.
+    """
+    stem = Path(filename).stem.strip()
+    if not stem:
+        return "unknown"
+
+    # Strip optional leading copied-folder prefixes (e.g. 'goodtpl_FalseCall_', 'FalseCall_', 'TrueCall_')
+    stem = re.sub(
+        r"^(?:goodtpl_(?:false\s*call|true\s*call|fc|tc)_|(?:false\s*call|true\s*call)_|goodtpl_)",
+        "",
+        stem,
+        flags=re.IGNORECASE,
+    )
+
+    # Strip known verdict/SSM suffixes
+    stem = re.sub(
+        r"_(?:ssm_)?(?:unknown|true\s*call|false\s*call)(?:_.*)?$",
+        "",
+        stem,
+        flags=re.IGNORECASE,
+    )
+    stem = re.sub(r"_ssm$", "", stem, flags=re.IGNORECASE)
+
+    def _clean_token(tok: str) -> str:
+        t = (tok or "").strip()
+        t = re.sub(r"^\d+-", "", t)
+        t = t.lower()
+        return t or "unknown"
+
+    def _pick_trailing_crd(segment: str) -> str:
+        parts = [p for p in segment.split("_") if p]
+        if not parts:
+            return "unknown"
+        while len(parts) > 1 and parts[-1].isdigit():
+            parts.pop()
+        return _clean_token(parts[-1])
+
+    # Case 1: '#' delimiter (Project Learning AOI format)
+    if "#" in stem:
+        after_hash = stem.rsplit("#", 1)[1]
+        if re.match(r"^[DE]_", after_hash, re.IGNORECASE):
+            return _pick_trailing_crd(after_hash[2:])
+        return _pick_trailing_crd(after_hash)
+
+    # Case 2: '_D_' or leading 'D_' (Good Template Learning / AOI component image format)
+    m_d = re.search(r"(?:^|_)D_(.+)$", stem, re.IGNORECASE)
+    if m_d:
+        return _pick_trailing_crd(m_d.group(1))
+
+    # Case 3: '_E_<digits>_' or leading 'E_<digits>_' (ViTrox format)
+    m_e = re.search(r"(?:^|_)E_(\d+_.+)$", stem, re.IGNORECASE)
+    if m_e:
+        return _pick_trailing_crd(m_e.group(1))
+
+    # Case 4: General fallback
+    return _pick_trailing_crd(stem)
+
+
+def compute_crd_split_counts(n: int) -> tuple:
+    """
+    Compute (train_cnt, test_cnt, val_cnt) for a 70% train / 20% test / 10% val split.
+      - n <= 0: (0, 0, 0)
+      - n == 1: (1, 0, 0)
+      - n == 2: (1, 1, 0)  (follows 70 > 20 > 10 priority)
+      - n >= 3: guarantees at least 1 image in train, test, and val using
+                largest-remainder apportionment on (0.70, 0.20, 0.10).
+                e.g. n=10 -> (7, 2, 1), n=15 -> (11, 3, 1), n=3 -> (1, 1, 1).
+    """
+    if n <= 0:
+        return 0, 0, 0
+    if n == 1:
+        return 1, 0, 0
+    if n == 2:
+        return 1, 1, 0
+
+    raw = [n * 0.7, n * 0.2, n * 0.1]
+    counts = [max(1, int(x)) for x in raw]
+
+    while sum(counts) > n:
+        idx = max(range(3), key=lambda i: (counts[i] > 1, counts[i] - raw[i]))
+        counts[idx] -= 1
+
+    while sum(counts) < n:
+        idx = max(range(3), key=lambda i: raw[i] - counts[i])
+        counts[idx] += 1
+
+    return counts[0], counts[1], counts[2]
+
+
+def _resolve_good_template_base(good_sample_dir: str = "") -> str:
+    """Resolve the parent 'Good Template Learning' root from GOOD_SAMPLE or custom path."""
+    raw = (good_sample_dir or GOOD_TEMPLATE).strip()
+    norm = os.path.normpath(raw)
+    if os.path.basename(norm).upper() == "GOOD_SAMPLE":
+        parent = os.path.dirname(norm)
+        if os.path.basename(parent).upper().startswith("BAY"):
+            parent = os.path.dirname(parent)
+        return parent
+    return norm
+
+
+def get_all_good_sample_roots(good_sample_dir: str = "") -> list:
+    """
+    Returns all GOOD_SAMPLE and machine-level directories across Good Template Learning,
+    including GOOD_SAMPLE\\MY* and BAY*\\GOOD_SAMPLE\\MY* (configured by YOLO_Image_Labelling_Automation_v2).
+    """
+    base_root = _resolve_good_template_base(good_sample_dir)
+    if not os.path.isdir(base_root):
+        return [good_sample_dir] if good_sample_dir and os.path.isdir(good_sample_dir) else []
+
+    candidates = []
+    # 1. Read YOLO_Image_Labelling_Automation_v2/Config.ini [CreateFolder] if present
+    labelling_ini = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "YOLO_Image_Labelling_Automation_v2",
+        "Config.ini",
+    )
+    if os.path.isfile(labelling_ini):
+        try:
+            cp = configparser.ConfigParser(delimiters=("=",), strict=False)
+            cp.optionxform = str
+            cp.read(labelling_ini, encoding="utf-8")
+            if cp.has_section("CreateFolder"):
+                for mach, sub in cp.items("CreateFolder"):
+                    mach_c = (mach or "").strip()
+                    sub_c = (sub or "").strip().strip('"').strip("'").replace("/", "\\").strip("\\")
+                    if mach_c and sub_c:
+                        candidates.append(os.path.join(base_root, sub_c, mach_c))
+                        candidates.append(os.path.join(base_root, sub_c))
+        except Exception:
+            pass
+
+    # 2. Scan GOOD_SAMPLE and BAY*\\GOOD_SAMPLE tester subfolders (MY*)
+    def _add_gs_dir(gs_dir: str):
+        if not os.path.isdir(gs_dir):
+            return
+        try:
+            with os.scandir(gs_dir) as it:
+                for entry in it:
+                    if entry.name.upper().startswith("MY") and entry.is_dir():
+                        candidates.append(entry.path)
+        except OSError:
+            pass
+        candidates.append(gs_dir)
+
+    _add_gs_dir(os.path.join(base_root, "GOOD_SAMPLE"))
     try:
-        for machine_dir in os.listdir(GOOD_TEMPLATE):
-            machine_path = os.path.join(GOOD_TEMPLATE, machine_dir)
-            if os.path.isdir(machine_path):
-                matched = find_model_folder(machine_path, model_name)
-                if matched:
-                    return matched
-    except Exception:
+        with os.scandir(base_root) as root_it:
+            for entry in root_it:
+                if entry.name.upper().startswith("BAY") and entry.is_dir():
+                    _add_gs_dir(os.path.join(entry.path, "GOOD_SAMPLE"))
+    except OSError:
         pass
-    return ""
+
+    seen = set()
+    unique_roots = []
+    for p in candidates:
+        np = os.path.normpath(p)
+        k = np.upper()
+        if k not in seen and "\\BACKUP\\" not in k and os.path.isdir(np):
+            seen.add(k)
+            unique_roots.append(np)
+    return unique_roots
+
+
+def _find_good_template_folder_with_count(
+    model_name: str, good_sample_dir: str = "", roots: list = None
+) -> tuple:
+    """Returns (best_folder_path, image_count) across all GOOD_SAMPLE and BAY*\\GOOD_SAMPLE roots."""
+    search_roots = roots if roots is not None else get_all_good_sample_roots(good_sample_dir)
+    best_path = ""
+    best_count = -1
+    for r_dir in search_roots:
+        matched = find_model_folder(r_dir, model_name)
+        if matched and not os.path.basename(matched).upper().startswith("MY"):
+            c = count_images_recursive(matched)
+            if c > best_count:
+                best_count = c
+                best_path = matched
+    return best_path, max(0, best_count)
+
+
+def find_good_template_folder(model_name: str, good_sample_dir: str = "") -> str:
+    """
+    Finds the model folder across GOOD_SAMPLE and all BAY*\\GOOD_SAMPLE\\MY* directories.
+    If multiple machines have a folder for the same model, returns the one with the most images.
+    """
+    best_path, _ = _find_good_template_folder_with_count(model_name, good_sample_dir)
+    return best_path
 
 
 def count_images_recursive(folder: str) -> int:
@@ -234,68 +440,305 @@ def count_images_recursive(folder: str) -> int:
     return count
 
 
+def _extract_iso_date(raw_val: str) -> str:
+    import re
+
+    s = str(raw_val or "").strip()
+    if not s:
+        return ""
+    m = re.search(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})", s)
+    if m:
+        return f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-{int(m.group(3)):02d}"
+    m = re.match(r"^(\d{1,2})[-/](\d{1,2})[-/](20\d{2})", s)
+    if m:
+        return f"{int(m.group(3)):04d}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+    m = re.match(r"^(20\d{2})(\d{2})(\d{2})", s)
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+    return ""
+
+
+def _subtract_months(ref_date: datetime.date, months: int) -> datetime.date:
+    import calendar
+
+    total_months = ref_date.year * 12 + (ref_date.month - 1) - months
+    year, month_zero = divmod(total_months, 12)
+    month = month_zero + 1
+    day = min(ref_date.day, calendar.monthrange(year, month)[1])
+    return datetime.date(year, month, day)
+
+
+def _is_excluded_machine(mach_name: str) -> bool:
+    if not mach_name:
+        return False
+    clean = mach_name.replace("\x00", "").strip().upper()
+    if clean.startswith("NA_"):
+        clean = clean[3:].strip()
+    return clean in {m.upper() for m in EXCLUDED_MACHINES}
+
+
+def _load_active_models_from_excel(cutoff_str: str) -> tuple:
+    """
+    Loads (model, machine, last_used_date) from the latest AOI_Model_Mapping_Report_202511_202611_*.xlsx
+    so Auto-Train applies the exact same 5-month active machine/model scope as completion.html.
+    Returns (active_models_lower_set, excel_machines_upper_set, found_excel_bool).
+    """
+    import glob
+
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    parent_dir = os.path.dirname(script_dir)
+    candidates = []
+    for s_dir in [script_dir, parent_dir]:
+        if os.path.isdir(s_dir):
+            candidates.extend(glob.glob(os.path.join(s_dir, "AOI_Model_Mapping_Report_*.xlsx")))
+
+    if not candidates:
+        return set(), set(), False
+
+    preferred = [
+        p
+        for p in candidates
+        if os.path.basename(p).startswith("AOI_Model_Mapping_Report_202511_202611")
+        and os.path.normcase(os.path.dirname(p)) == os.path.normcase(script_dir)
+    ]
+    excel_path = max(preferred, key=os.path.getmtime) if preferred else max(candidates, key=os.path.getmtime)
+
+    try:
+        import openpyxl
+        import tempfile
+        import ctypes
+
+        wb = None
+        temp_copy = os.path.join(tempfile.gettempdir(), "yolo_training_aoi_mapping_temp.xlsx")
+        try:
+            wb = openpyxl.load_workbook(excel_path, read_only=True, data_only=True)
+        except PermissionError:
+            if os.name == "nt":
+                ctypes.windll.kernel32.CopyFileW(str(excel_path), str(temp_copy), False)
+                wb = openpyxl.load_workbook(temp_copy, read_only=True, data_only=True)
+            else:
+                raise
+
+        active_models = set()
+        excel_machines = set()
+        try:
+            if "All_Models_Master" in wb.sheetnames:
+                ws = wb["All_Models_Master"]
+                first = True
+                for row in ws.iter_rows(values_only=True):
+                    if first:
+                        first = False
+                        continue
+                    if not row or not row[0] or not row[1]:
+                        continue
+                    m_name = str(row[0]).strip()
+                    mach = str(row[1]).strip()
+                    if _is_excluded_machine(mach):
+                        continue
+                    excel_machines.add(mach.upper())
+                    raw_dt = row[2] if len(row) > 2 else None
+                    if isinstance(raw_dt, datetime.datetime):
+                        d_str = raw_dt.strftime("%Y-%m-%d")
+                    else:
+                        d_str = _extract_iso_date(str(raw_dt or ""))
+                    if d_str >= cutoff_str:
+                        active_models.add(m_name.lower().replace(".pt", "").strip())
+        finally:
+            if wb is not None:
+                wb.close()
+        return active_models, excel_machines, True
+    except Exception:
+        return set(), set(), False
+
+
 def scan_good_sample_models(
     good_sample_dir: str, weights_dir: str, min_images_threshold: int = 300
 ) -> list:
     """
-    Scans good_sample_dir (including machine subfolders like MY13500524A, MY16420094).
-    Finds model folders, checks total image counts, and identifies model weights (.pt) missing in weights_dir.
-    Returns list of dicts: [{'model_name': name, 'folder': path, 'count': count}, ...]
+    Centralized Auto-Train scanner aligned 1-to-1 with Web Dashboard completion.html:
+      1. Discovers and merges all live project_dashboard_result.csv files across
+         Good Template Learning (GOOD_SAMPLE\\MY* and BAY*\\GOOD_SAMPLE\\MY*).
+      2. Identifies models that have reached 10/10 MES-TIS verified PASS boards
+         (BOARD_READINESS_TARGET = 10) within the active 5-month machine scope.
+      3. Filters out models that already have a .pt weight in weights_dir (case-insensitive).
+      4. Resolves each ready model's physical image folder across all bays and counts images.
+    Returns list of dicts: [{'model_name', 'folder', 'count', 'boards_qty', 'target_boards'}, ...]
     """
-    if not os.path.exists(good_sample_dir):
+    base_root = _resolve_good_template_base(good_sample_dir)
+    if not os.path.exists(base_root):
         return []
 
-    candidates = {}
+    # 1. Index existing .pt weights (case-insensitive)
+    existing_weights_low = set()
+    if os.path.isdir(weights_dir):
+        try:
+            for wf in os.listdir(weights_dir):
+                if wf.lower().endswith(".pt"):
+                    existing_weights_low.add(wf[:-3].lower().strip())
+        except OSError:
+            pass
 
-    def process_folder(folder_path, model_name_candidate):
-        count = count_images_recursive(folder_path)
-        if count > 0:
-            norm_name = model_name_candidate
-            w_file = os.path.join(weights_dir, f"{norm_name}.pt")
-            weights_exist = os.path.exists(w_file)
-            if norm_name not in candidates or count > candidates[norm_name]["count"]:
-                candidates[norm_name] = {
-                    "model_name": norm_name,
-                    "folder": folder_path,
-                    "count": count,
-                    "weights_exist": weights_exist,
-                    "weights_file": w_file,
-                }
+    # 2. Discover shared & machine-level project_dashboard_result.csv files
+    shared_csvs = []
+    machine_csvs = []
+    top_csv = os.path.join(base_root, "project_dashboard_result.csv")
+    if os.path.isfile(top_csv):
+        shared_csvs.append(top_csv)
 
-    try:
-        for entry in os.listdir(good_sample_dir):
-            entry_path = os.path.join(good_sample_dir, entry)
-            if not os.path.isdir(entry_path):
-                continue
-
-            fc_path = os.path.join(entry_path, FC_FOLDER)
-            tc_path = os.path.join(entry_path, TC_FOLDER)
-            if os.path.exists(fc_path) or os.path.exists(tc_path):
-                process_folder(entry_path, entry)
+    for r_dir in get_all_good_sample_roots(good_sample_dir):
+        csv_p = os.path.join(r_dir, "project_dashboard_result.csv")
+        if os.path.isfile(csv_p):
+            if os.path.basename(r_dir).upper().startswith("MY"):
+                machine_csvs.append(csv_p)
             else:
-                try:
-                    for sub in os.listdir(entry_path):
-                        sub_path = os.path.join(entry_path, sub)
-                        if not os.path.isdir(sub_path):
-                            continue
-                        sub_fc = os.path.join(sub_path, FC_FOLDER)
-                        sub_tc = os.path.join(sub_path, TC_FOLDER)
-                        if (
-                            os.path.exists(sub_fc)
-                            or os.path.exists(sub_tc)
-                            or count_images_recursive(sub_path) > 0
-                        ):
-                            process_folder(sub_path, sub)
-                except Exception:
-                    pass
-    except Exception:
-        pass
+                shared_csvs.append(csv_p)
 
-    eligible = [
-        item
-        for item in candidates.values()
-        if not item["weights_exist"] and item["count"] > min_images_threshold
-    ]
+    def _dedup_sorted(paths, seen_set):
+        out = []
+        for p in paths:
+            np = os.path.normpath(p)
+            k = np.upper()
+            if k not in seen_set and "\\BACKUP\\" not in k:
+                try:
+                    if os.path.getsize(np) > 3:
+                        seen_set.add(k)
+                        out.append(np)
+                except OSError:
+                    pass
+        out.sort(key=lambda x: os.path.getmtime(x))
+        return out
+
+    seen_csv = set()
+    ordered_csvs = _dedup_sorted(shared_csvs, seen_csv) + _dedup_sorted(machine_csvs, seen_csv)
+
+    # 3. Merge board rows (machine-specific CSVs override older shared rows)
+    combined_rows = {}
+    for csv_path in ordered_csvs:
+        try:
+            with open(csv_path, "r", encoding="utf-8-sig", errors="ignore", newline="") as f:
+                reader = csv.DictReader(f)
+                fields = {str(c or "").lstrip("\ufeff").strip() for c in (reader.fieldnames or [])}
+                if not ({"Project", "Machine"} <= fields):
+                    continue
+                for idx, raw in enumerate(reader):
+                    if not raw:
+                        continue
+                    src = str(raw.get("SourceFolder") or "").replace("/", "\\").strip().upper()
+                    if src:
+                        rk = "SOURCE|" + src
+                    else:
+                        rk = f"ROW|{str(raw.get('Machine') or '').strip().upper()}|{str(raw.get('Project') or '').strip().upper()}|{str(raw.get('MESSerial') or raw.get('Barcode') or '').strip().upper()}|{str(raw.get('ScanTime') or '').strip()}|{idx}"
+                    combined_rows[rk] = raw
+        except Exception:
+            continue
+
+    # 4. Aggregate PASS boards per (Machine, Project)
+    groups = {}
+    for r in combined_rows.values():
+        proj = str(r.get("Project") or "").strip()
+        mach = str(r.get("Machine") or "").strip()
+        if not proj or not mach or proj.upper() == "UNKNOWN" or mach.upper() == "UNKNOWN":
+            continue
+        if _is_excluded_machine(mach):
+            continue
+        gk = (mach.upper(), proj)
+        g = groups.get(gk)
+        if g is None:
+            g = {
+                "project": proj,
+                "machine": mach,
+                "pass_serials": set(),
+                "copied_images": 0,
+                "last_dt": "",
+                "target_boards": BOARD_READINESS_TARGET,
+            }
+            groups[gk] = g
+
+        final_st = str(r.get("FinalStatus") or "").strip().upper()
+        if final_st in PASS_LIKE_STATUSES:
+            ser = str(r.get("MESSerial") or r.get("Barcode") or "").strip()
+            if ser:
+                g["pass_serials"].add(ser)
+        try:
+            g["copied_images"] += int(float(r.get("CopiedImages") or 0))
+        except (ValueError, TypeError):
+            pass
+        try:
+            tb = int(float(r.get("ProjectBoardTarget") or 0))
+            if tb > 0:
+                g["target_boards"] = tb
+        except (ValueError, TypeError):
+            pass
+
+        dt_cand = (
+            _extract_iso_date(r.get("FolderCreationTime"))
+            or _extract_iso_date(r.get("FolderModifiedTime"))
+            or _extract_iso_date(r.get("ScanTime"))
+            or _extract_iso_date(r.get("FolderDateTime"))
+        )
+        if dt_cand and dt_cand > g["last_dt"]:
+            g["last_dt"] = dt_cand
+
+    # 5. Match completion.html's 5-month active model scope
+    cutoff_str = _subtract_months(datetime.date.today(), 5).strftime("%Y-%m-%d")
+    active_models_low, excel_machines_up, has_excel = _load_active_models_from_excel(cutoff_str)
+    if has_excel:
+        # Also include models from machines not present in Excel (e.g. MY13500522, MY13500524A) within 5 months
+        for (mach_up, proj), g in groups.items():
+            if mach_up not in excel_machines_up and g["last_dt"] >= cutoff_str:
+                active_models_low.add(proj.lower().replace(".pt", "").strip())
+
+    ready_by_model = {}
+    for (mach_up, proj), g in groups.items():
+        p_clean = proj[:-3] if proj.lower().endswith(".pt") else proj
+        p_low = p_clean.lower().strip()
+        if p_low in existing_weights_low:
+            continue
+        if has_excel and p_low not in active_models_low:
+            continue
+        if (not has_excel) and g["last_dt"] < cutoff_str:
+            continue
+
+        target_b = g["target_boards"] or BOARD_READINESS_TARGET
+        boards_qty = min(target_b, len(g["pass_serials"]))
+        if boards_qty < target_b:
+            continue
+
+        prev = ready_by_model.get(p_low)
+        if prev is None or g["copied_images"] > prev["csv_images"]:
+            ready_by_model[p_low] = {
+                "model_name": p_clean,
+                "machine": g["machine"],
+                "boards_qty": boards_qty,
+                "target_boards": target_b,
+                "csv_images": g["copied_images"],
+            }
+
+    # 6. Locate physical folder across all bays in parallel and verify real image count > 0
+    search_roots = get_all_good_sample_roots(good_sample_dir)
+
+    def _resolve_one(item):
+        m_name = item["model_name"]
+        folder_path, img_count = _find_good_template_folder_with_count(
+            m_name, good_sample_dir, roots=search_roots
+        )
+        if folder_path and img_count > 0:
+            return {
+                "model_name": m_name,
+                "folder": folder_path,
+                "count": img_count,
+                "boards_qty": item["boards_qty"],
+                "target_boards": item["target_boards"],
+                "weights_exist": False,
+                "weights_file": os.path.join(weights_dir, f"{m_name}.pt"),
+            }
+        return None
+
+    eligible = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+        for res in ex.map(_resolve_one, ready_by_model.values()):
+            if res is not None:
+                eligible.append(res)
 
     eligible.sort(key=lambda x: x["count"], reverse=True)
     return eligible
@@ -349,7 +792,7 @@ class PyQtEpochCallback:
         if self.worker and getattr(self.worker, "_is_stopped", False):
             trainer.stop = True
             self.signal.safe_log(
-                "🛑 Stop signal received. Halting training safely after current epoch..."
+                "Stop signal received. Halting training safely after current epoch..."
             )
             return
         epoch = trainer.epoch + 1
@@ -420,6 +863,11 @@ class TrainingWorker(threading.Thread):
             "training_metrics_dir",
             TRAINING_METRICS_DIR,
         )
+        try:
+            raw_cap = int(config.get("max_images_per_crd", DEFAULT_MAX_IMAGES_PER_CRD))
+        except (TypeError, ValueError):
+            raw_cap = DEFAULT_MAX_IMAGES_PER_CRD
+        self.max_images_per_crd = max(0, raw_cap)
 
     def log(self, msg):
         self.signal.safe_log(msg)
@@ -434,23 +882,23 @@ class TrainingWorker(threading.Thread):
 
             # Phase 1: Import
             if self.enable_import:
-                self.log("🚀 Phase 1/4: Importing from Network...")
+                self.log("Phase 1/4: Importing from Network...")
                 self.import_network_data()
             self.signal.safe_progress(0, 100, 10.0)
 
             # Phase 2: Balance
             if self.enable_balancing:
-                self.log("⚖️ Phase 2/4: Balancing Dataset...")
+                self.log("Phase 2/4: Balancing Dataset...")
                 self.balance_dataset()
             self.signal.safe_progress(0, 100, 20.0)
 
             # Phase 3: Split
-            self.log("✂️ Phase 3/4: Splitting for Training...")
+            self.log("Phase 3/4: Splitting for Training...")
             self.split_dataset_logic()
             self.signal.safe_progress(0, 100, 30.0)
 
             # Phase 4: Train
-            self.log("🔥 Phase 4/4: Starting AI Training...")
+            self.log("Phase 4/4: Starting AI Training...")
             model = YOLO(f"{self.base_model_type}-cls.pt")
             callback = PyQtEpochCallback(self.signal, int(self.epochs), 30, self)
             model.add_callback("on_train_epoch_end", callback.on_train_epoch_end)
@@ -483,14 +931,14 @@ class TrainingWorker(threading.Thread):
             # ── Find best.pt (handles exist_ok numbered dirs e.g. model_name2) ──
             best_model_src = self._find_best_pt(runs_project)
             if best_model_src and best_model_src.exists():
-                self.log(f"📦 Deploying trained model from: {best_model_src}")
+                self.log(f"Deploying trained model from: {best_model_src}")
 
                 # 1. Copy to local weights folder
                 local_weights = Path(self.local_weights_dir)
                 os.makedirs(local_weights, exist_ok=True)
                 local_dst = local_weights / f"{self.model_name}.pt"
                 shutil.copy2(best_model_src, local_dst)
-                self.log(f"✅ Model saved locally: {local_dst}")
+                self.log(f"Model saved locally: {local_dst}")
 
                 # 2. Copy to network weights folder (always use hardcoded constant as ultimate fallback)
                 net_dir = self.network_weights_dir or WEIGHTS_DIR
@@ -498,12 +946,12 @@ class TrainingWorker(threading.Thread):
                     os.makedirs(net_dir, exist_ok=True)
                     net_dst = Path(net_dir) / f"{self.model_name}.pt"
                     shutil.copy2(best_model_src, net_dst)
-                    self.log(f"✅ Model auto-saved to network: {net_dst}")
+                    self.log(f"Model auto-saved to network: {net_dst}")
                 except Exception as ex:
-                    self.log(f"⚠️ Network auto-save failed: {ex}")
+                    self.log(f"Network auto-save failed: {ex}")
             else:
                 self.log(
-                    "⚠️ best.pt not found after training. Model may not have been saved."
+                    "best.pt not found after training. Model may not have been saved."
                 )
 
             # Export training metrics (confusion matrix images, results.png, results.csv, results.xml)
@@ -518,7 +966,7 @@ class TrainingWorker(threading.Thread):
             with open(r"C:\AI Vision\training_worker_crash.txt", "w") as f:
                 f.write(err_str)
             self.log(
-                f"❌ FATAL Error during training: {str(e)}\nSaved log to C:\\AI Vision\\training_worker_crash.txt"
+                f"FATAL Error during training: {str(e)}\nSaved log to C:\\AI Vision\\training_worker_crash.txt"
             )
             self.signal.finished.emit(False, str(e))
         finally:
@@ -534,7 +982,7 @@ class TrainingWorker(threading.Thread):
                 try:
                     self.archive_dataset_to_network()
                 except Exception as arc_err:
-                    self.log(f"⚠️ Dataset archiving error: {arc_err}")
+                    self.log(f"Dataset archiving error: {arc_err}")
 
             safe_rmtree(self.dataset_path)
 
@@ -555,7 +1003,7 @@ class TrainingWorker(threading.Thread):
         local_zip_base = os.path.join(temp_zip_dir, archive_name)
 
         try:
-            self.log(f"📦 Archiving dataset: Compressing to {archive_name}.zip...")
+            self.log(f"Archiving dataset: Compressing to {archive_name}.zip...")
 
             # Copy training metrics from YOLO runs if available
             try:
@@ -591,7 +1039,7 @@ class TrainingWorker(threading.Thread):
             )
 
             zip_size_mb = os.path.getsize(created_zip) / (1024 * 1024)
-            self.log(f"🗜️ Compressed successfully: {zip_size_mb:.2f} MB")
+            self.log(f"Compressed successfully: {zip_size_mb:.2f} MB")
 
             net_dir = (
                 self.training_archive_dir.strip()
@@ -606,20 +1054,20 @@ class TrainingWorker(threading.Thread):
             try:
                 os.makedirs(net_dir, exist_ok=True)
                 dest_zip = os.path.join(net_dir, f"{archive_name}.zip")
-                self.log(f"🚀 Uploading zipped dataset to network: {dest_zip}")
+                self.log(f"Uploading zipped dataset to network: {dest_zip}")
                 shutil.copy2(created_zip, dest_zip)
-                self.log(f"✅ Dataset archive safely saved on network: {dest_zip}")
+                self.log(f"Dataset archive safely saved on network: {dest_zip}")
 
                 # Remove temporary local zip after successful upload
                 if os.path.exists(created_zip):
                     os.remove(created_zip)
             except Exception as net_ex:
                 self.log(
-                    f"⚠️ Network upload failed ({net_ex}). Local archive kept at: {created_zip}"
+                    f"Network upload failed ({net_ex}). Local archive kept at: {created_zip}"
                 )
 
         except Exception as e:
-            self.log(f"⚠️ Failed to create dataset archive: {e}")
+            self.log(f"Failed to create dataset archive: {e}")
 
     def _find_best_pt(self, runs_project: str) -> "Path | None":
         """Robustly find best.pt — handles YOLO's numbered duplicate dirs (e.g. model2, model3)."""
@@ -664,10 +1112,10 @@ class TrainingWorker(threading.Thread):
                         run_dir = max(candidates, key=lambda p: p.stat().st_mtime)
 
             if not run_dir or not run_dir.exists():
-                self.log("⚠️ Could not locate YOLO run folder to export metrics.")
+                self.log("Could not locate YOLO run folder to export metrics.")
                 return
 
-            self.log(f"📊 Gathering training metrics from run directory: {run_dir}")
+            self.log(f"Gathering training metrics from run directory: {run_dir}")
 
             # 2. Generate XML version of results.csv
             csv_path = run_dir / "results.csv"
@@ -678,10 +1126,10 @@ class TrainingWorker(threading.Thread):
                         str(csv_path), str(xml_path), self.model_name
                     ):
                         self.log(
-                            f"📄 Converted results.csv to XML format: {xml_path.name}"
+                            f"Converted results.csv to XML format: {xml_path.name}"
                         )
                 except Exception as xml_err:
-                    self.log(f"⚠️ XML conversion note: {xml_err}")
+                    self.log(f"XML conversion note: {xml_err}")
 
             # Metric files to export
             metric_filenames = [
@@ -702,7 +1150,7 @@ class TrainingWorker(threading.Thread):
                     files_to_copy.append(src_file)
 
             if not files_to_copy:
-                self.log("⚠️ No metric files found in run directory to export.")
+                self.log("No metric files found in run directory to export.")
                 return
 
             # 3. Always keep a local copy in runs/metrics/<model_name>/
@@ -713,9 +1161,9 @@ class TrainingWorker(threading.Thread):
                 os.makedirs(local_metrics_dir, exist_ok=True)
                 for src in files_to_copy:
                     shutil.copy2(src, os.path.join(local_metrics_dir, src.name))
-                self.log(f"✅ Metrics saved locally: {local_metrics_dir}")
+                self.log(f"Metrics saved locally: {local_metrics_dir}")
             except Exception as loc_err:
-                self.log(f"⚠️ Local metrics save note: {loc_err}")
+                self.log(f"Local metrics save note: {loc_err}")
 
             # 4. Save to Network organized folder: <metrics_dir>/<model_name>/
             net_base = (
@@ -729,27 +1177,27 @@ class TrainingWorker(threading.Thread):
             net_target_dir = os.path.join(net_base, self.model_name)
             try:
                 self.log(
-                    f"🚀 Saving training metrics & XML to network: {net_target_dir}"
+                    f"Saving training metrics & XML to network: {net_target_dir}"
                 )
                 os.makedirs(net_target_dir, exist_ok=True)
                 for src in files_to_copy:
                     shutil.copy2(src, os.path.join(net_target_dir, src.name))
                 self.log(
-                    f"✅ Training metrics safely saved to network: {net_target_dir}"
+                    f"Training metrics safely saved to network: {net_target_dir}"
                 )
             except Exception as net_err:
                 self.log(
-                    f"⚠️ Network metrics save failed ({net_err}). Local copy preserved at: {local_metrics_dir}"
+                    f"Network metrics save failed ({net_err}). Local copy preserved at: {local_metrics_dir}"
                 )
 
         except Exception as e:
-            self.log(f"⚠️ Error exporting metrics: {e}")
+            self.log(f"Error exporting metrics: {e}")
 
-    def import_network_data(self):
-        model_name = self.config["model_name"]
+    def _collect_project_learning_candidates(self, model_name: str) -> dict:
+        """Scan Project Learning network path(s) and return candidate image metadata grouped by class."""
+        candidates = {"falsecall": [], "truecall": []}
         source_base = self.config["network_source"]
 
-        # 1. IMPORT RAW DATA
         sources = []
         if "Auto-Scan" in source_base:
             for base in PROJECT_LEARNING_PATHS:
@@ -765,67 +1213,59 @@ class TrainingWorker(threading.Thread):
             if matched:
                 sources.append(matched)
 
-        files = []
-        if not sources:
+        matched_existing = [s for s in sources if os.path.exists(s)]
+        if not matched_existing:
             self.log(
-                f"⚠️ Model folder '{model_name}' not found in network sources (Project Learning)."
+                f"Model folder '{model_name}' not found in network sources (Project Learning)."
             )
-        else:
-            for source in sources:
-                if not os.path.exists(source):
+            return candidates
+
+        logged_skip = set()
+        for source in matched_existing:
+            if self._is_stopped:
+                break
+            for root, _, f_list in os.walk(source):
+                if self._is_stopped:
+                    break
+                rel_root = os.path.relpath(root, source)
+                if rel_root == ".":
                     continue
-                for root, _, f_list in os.walk(source):
+                top_folder = rel_root.split(os.sep)[0]
+                cls_name = _normalize_class_folder(top_folder)
+                if cls_name is None:
+                    if top_folder not in logged_skip:
+                        self.log(f"Skipping unknown class folder: '{top_folder}'")
+                        logged_skip.add(top_folder)
+                    continue
+
+                sub_prefix = os.path.basename(root).replace(" ", "")
+                for f in f_list:
                     if self._is_stopped:
                         break
-                    for f in f_list:
-                        if f.lower().endswith((".jpg", ".png")):
-                            rel_root = os.path.relpath(root, source)
-                            if rel_root == ".":
-                                continue
-                            cls_name = (
-                                rel_root.split(os.sep)[0].lower().replace(" ", "")
-                            )
-                            if cls_name not in ["falsecall", "truecall"]:
-                                if rel_root.split(os.sep)[0] not in getattr(
-                                    self, "_logged_skip_classes", set()
-                                ):
-                                    self.log(
-                                        f"ℹ️ Skipping unknown class folder: '{rel_root.split(os.sep)[0]}'"
-                                    )
-                                    if not hasattr(self, "_logged_skip_classes"):
-                                        self._logged_skip_classes = set()
-                                    self._logged_skip_classes.add(
-                                        rel_root.split(os.sep)[0]
-                                    )
-                                continue
+                    if f.lower().endswith(IMG_EXT):
+                        candidates[cls_name].append(
+                            {
+                                "src": os.path.join(root, f),
+                                "orig_name": f,
+                                "sub_prefix": sub_prefix,
+                                "source": "project_learning",
+                            }
+                        )
 
-                            target_dir = os.path.join(self.dataset_path, cls_name)
-                            os.makedirs(target_dir, exist_ok=True)
-                            new_name = f"{os.path.basename(root).replace(' ','')}_{f}"
-                            files.append(
-                                (
-                                    os.path.join(root, f),
-                                    os.path.join(target_dir, new_name),
-                                )
-                            )
+        self.log(
+            f"Project Learning scan: matched {len(matched_existing)} folder(s) | "
+            f"raw FC={len(candidates['falsecall'])}, TC={len(candidates['truecall'])}"
+        )
+        return candidates
 
-        # 2. IMPORT GOOD IMAGES (FALSE CALL & TRUE CALL)
+    def _collect_good_template_candidates(self, model_name: str) -> dict:
+        """Scan Good Template Learning source and return candidate image metadata grouped by class."""
+        candidates = {"falsecall": [], "truecall": []}
         template_base = self.config.get("template_source", "")
         good_template_source = None
+
         if "Auto-Scan" in template_base:
-            base_dir = r"\\mypenm0vdspc01\vdspc_image\Test foldermachine\Good Template Learning\GOOD_SAMPLE"
             good_template_source = find_good_template_folder(model_name)
-            if not good_template_source and os.path.exists(base_dir):
-                try:
-                    for machine_dir in os.listdir(base_dir):
-                        machine_path = os.path.join(base_dir, machine_dir)
-                        if os.path.isdir(machine_path):
-                            matched = find_model_folder(machine_path, model_name)
-                            if matched:
-                                good_template_source = matched
-                                break
-                except Exception:
-                    pass
         elif template_base and "truecall" not in template_base.lower():
             # Check if template_base IS ALREADY the specific model directory (e.g. from Auto-Train batch worker)
             norm_base = _normalize(os.path.basename(os.path.normpath(template_base)))
@@ -845,52 +1285,180 @@ class TrainingWorker(threading.Thread):
                     template_base, model_name
                 ) or os.path.join(template_base, model_name)
 
-        if good_template_source and os.path.exists(good_template_source):
-            for cls_name in ["falsecall", "truecall"]:
-                candidate_names = (
-                    ["False Call", "falsecall", "FalseCall", "FC"]
-                    if cls_name == "falsecall"
-                    else ["True Call", "truecall", "TrueCall", "TC"]
-                )
-                cls_path = None
-                for c_name in candidate_names:
-                    p = os.path.join(good_template_source, c_name)
-                    if os.path.isdir(p):
-                        cls_path = p
-                        break
+        if not good_template_source or not os.path.exists(good_template_source):
+            return candidates
 
-                if not cls_path:
-                    continue
+        for cls_name in ("falsecall", "truecall"):
+            candidate_names = (
+                ["False Call", "falsecall", "FalseCall", "FC"]
+                if cls_name == "falsecall"
+                else ["True Call", "truecall", "TrueCall", "TC"]
+            )
+            cls_path = None
+            for c_name in candidate_names:
+                p = os.path.join(good_template_source, c_name)
+                if os.path.isdir(p):
+                    cls_path = p
+                    break
+            if not cls_path:
+                continue
 
-                target_dir = os.path.join(self.dataset_path, cls_name)
-                os.makedirs(target_dir, exist_ok=True)
-                for root, _, f_list in os.walk(cls_path):
+            for root, _, f_list in os.walk(cls_path):
+                if self._is_stopped:
+                    break
+                sub_prefix = f"goodtpl_{os.path.basename(root).replace(' ', '')}"
+                for f in f_list:
                     if self._is_stopped:
                         break
-                    for f in f_list:
-                        if f.lower().endswith(IMG_EXT):
-                            new_name = (
-                                f"goodtpl_{os.path.basename(root).replace(' ','')}_{f}"
-                            )
-                            files.append(
-                                (
-                                    os.path.join(root, f),
-                                    os.path.join(target_dir, new_name),
-                                )
-                            )
+                    if f.lower().endswith(IMG_EXT):
+                        candidates[cls_name].append(
+                            {
+                                "src": os.path.join(root, f),
+                                "orig_name": f,
+                                "sub_prefix": sub_prefix,
+                                "source": "good_template",
+                            }
+                        )
 
-        if not files:
-            raise FileNotFoundError(
-                f"No images found for '{model_name}' in both Project Learning and Good Images sources."
+        self.log(
+            f"Good Template scan: '{good_template_source}' | "
+            f"raw FC={len(candidates['falsecall'])}, TC={len(candidates['truecall'])}"
+        )
+        return candidates
+
+    def _select_candidates_by_crd(
+        self, pl_candidates: dict, gt_candidates: dict
+    ) -> dict:
+        """Group candidates by CRD (from original filename) and enforce max_images_per_crd per class with source-balanced sampling."""
+        selected = {"falsecall": [], "truecall": []}
+        cap = self.max_images_per_crd
+
+        for cls_name in ("falsecall", "truecall"):
+            pl_items = pl_candidates.get(cls_name, [])
+            gt_items = gt_candidates.get(cls_name, [])
+            raw_pl = len(pl_items)
+            raw_gt = len(gt_items)
+            raw_total = raw_pl + raw_gt
+            if raw_total == 0:
+                continue
+
+            pl_by_crd = defaultdict(list)
+            gt_by_crd = defaultdict(list)
+            for item in pl_items:
+                pl_by_crd[extract_crd(item["orig_name"])].append(item)
+            for item in gt_items:
+                gt_by_crd[extract_crd(item["orig_name"])].append(item)
+
+            all_crds = sorted(set(pl_by_crd.keys()) | set(gt_by_crd.keys()))
+            capped_info = []
+            kept_items = []
+
+            for crd in all_crds:
+                pl_list = pl_by_crd[crd]
+                gt_list = gt_by_crd[crd]
+                crd_total = len(pl_list) + len(gt_list)
+
+                if cap <= 0 or crd_total <= cap:
+                    kept_items.extend(pl_list)
+                    kept_items.extend(gt_list)
+                    continue
+
+                # Source-balanced random sampling so neither source is starved
+                if pl_list and gt_list:
+                    pl_quota = min(len(pl_list), (cap + 1) // 2)
+                    gt_quota = min(len(gt_list), cap - pl_quota)
+                    rem = cap - (pl_quota + gt_quota)
+                    if rem > 0:
+                        pl_extra = min(len(pl_list) - pl_quota, rem)
+                        pl_quota += pl_extra
+                        rem -= pl_extra
+                    if rem > 0:
+                        gt_extra = min(len(gt_list) - gt_quota, rem)
+                        gt_quota += gt_extra
+                    picked = random.sample(pl_list, pl_quota) + random.sample(
+                        gt_list, gt_quota
+                    )
+                elif pl_list:
+                    picked = random.sample(pl_list, cap)
+                else:
+                    picked = random.sample(gt_list, cap)
+
+                kept_items.extend(picked)
+                capped_info.append((crd, crd_total, len(picked)))
+
+            selected[cls_name] = kept_items
+            skipped = raw_total - len(kept_items)
+            cap_label = f"max {cap}/CRD" if cap > 0 else "unlimited"
+            msg = (
+                f"CRD filter ({cls_name}): {len(all_crds)} unique CRD(s) | "
+                f"raw {raw_total} (PL: {raw_pl}, GoodTpl: {raw_gt}) -> "
+                f"kept {len(kept_items)} ({cap_label}), skipped {skipped} excess."
             )
+            if capped_info:
+                capped_info.sort(key=lambda x: x[1], reverse=True)
+                top_str = ", ".join(
+                    f"{crd}: {orig}->{kept}" for crd, orig, kept in capped_info[:5]
+                )
+                msg += f" Top capped: {top_str}"
+            self.log(msg)
+
+        return selected
+
+    def _copy_selected_candidates(self, selected_by_class: dict):
+        """Copy only the CRD-selected candidate files into dataset_path/<class>/ with collision-safe filenames."""
+        tasks = []
+        for cls_name in ("falsecall", "truecall"):
+            items = selected_by_class.get(cls_name, [])
+            if not items:
+                continue
+            target_dir = os.path.join(self.dataset_path, cls_name)
+            os.makedirs(target_dir, exist_ok=True)
+            used_names = set()
+            for item in items:
+                base_dst_name = f"{item['sub_prefix']}_{item['orig_name']}"
+                dst_name = base_dst_name
+                if dst_name.lower() in used_names:
+                    stem, ext = os.path.splitext(base_dst_name)
+                    counter = 1
+                    while f"{stem}_{counter}{ext}".lower() in used_names:
+                        counter += 1
+                    dst_name = f"{stem}_{counter}{ext}"
+                used_names.add(dst_name.lower())
+                tasks.append((item["src"], os.path.join(target_dir, dst_name)))
+
+        if not tasks:
+            return
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=15) as ex:
             for future in concurrent.futures.as_completed(
-                [ex.submit(shutil.copy2, p[0], p[1]) for p in files]
+                [ex.submit(shutil.copy2, p[0], p[1]) for p in tasks]
             ):
                 if self._is_stopped:
                     ex.shutdown(wait=False, cancel_futures=True)
                     break
+
+    def import_network_data(self):
+        model_name = self.config["model_name"]
+
+        # Step 1: Collect Project Learning candidates
+        pl_candidates = self._collect_project_learning_candidates(model_name)
+
+        # Step 2: Collect Good Template candidates
+        gt_candidates = self._collect_good_template_candidates(model_name)
+
+        total_raw = sum(len(v) for v in pl_candidates.values()) + sum(
+            len(v) for v in gt_candidates.values()
+        )
+        if total_raw == 0:
+            raise FileNotFoundError(
+                f"No images found for '{model_name}' in both Project Learning and Good Images sources."
+            )
+
+        # Step 3: Filter and cap by CRD BEFORE copying over SMB
+        selected_by_class = self._select_candidates_by_crd(pl_candidates, gt_candidates)
+
+        # Step 4: Copy only selected images into the local training dataset folder
+        self._copy_selected_candidates(selected_by_class)
 
     def balance_dataset(self):
         # 3. AUTO BALANCE WITH TRUECALL TEMPLATES
@@ -898,42 +1466,40 @@ class TrainingWorker(threading.Thread):
         tc_path = os.path.join(self.dataset_path, "truecall")
 
         if not os.path.exists(fc_path):
-            self.log("⚠️ 'falsecall' folder not found. Nothing to balance against.")
+            self.log("'falsecall' folder not found. Nothing to balance against.")
             return
 
         os.makedirs(tc_path, exist_ok=True)
 
         fc_imgs = [
-            f for f in os.listdir(fc_path) if f.lower().endswith((".jpg", ".png"))
+            f for f in os.listdir(fc_path) if f.lower().endswith(IMG_EXT)
         ]
         tc_imgs = [
-            f for f in os.listdir(tc_path) if f.lower().endswith((".jpg", ".png"))
+            f for f in os.listdir(tc_path) if f.lower().endswith(IMG_EXT)
         ]
 
         needed = len(fc_imgs) - len(tc_imgs)
         if needed <= 0:
-            self.log("✅ Dataset is already balanced.")
+            self.log("Dataset is already balanced.")
             # Still enforce strict cap in case truecall somehow exceeds falsecall
             self._enforce_class_cap(fc_path, tc_path)
             return
 
-        self.log(f"⚖️ Balancing: Adding {needed} images to 'truecall'...")
+        self.log(f"Balancing: Adding {needed} images to 'truecall'...")
 
         truecall_source = None
         for path in [
             r"\\mypenm0tetky05\Users\Administrator\Documents\Syakir project\Dataset\truecall template",
-            r"\\mypenm0vdspc01\vdspc_image\truecall template",
-            r"C:\Users\Administrator\Documents\Syakir project\Dataset\truecall template",
             os.path.join(os.getcwd(), "truecall template"),
             os.path.join(os.getcwd(), "Dataset", "truecall template"),
-        ]:
+        ]:  
             if os.path.exists(path):
                 truecall_source = path
                 break
 
         if not truecall_source:
             self.log(
-                "⚠️ External truecall template source not found. "
+                "External truecall template source not found. "
                 "Skipping template augmentation — applying strict 1:1 class cap instead."
             )
             # Cap falsecall down to existing truecall count instead of aborting
@@ -943,12 +1509,12 @@ class TrainingWorker(threading.Thread):
         ext_imgs = []
         for root, _, f_list in os.walk(truecall_source):
             for f in f_list:
-                if f.lower().endswith((".jpg", ".png")):
+                if f.lower().endswith(IMG_EXT):
                     ext_imgs.append(os.path.join(root, f))
 
         if not ext_imgs:
             self.log(
-                "⚠️ No images found in truecall template source. "
+                "No images found in truecall template source. "
                 "Applying strict 1:1 class cap instead."
             )
             self._enforce_class_cap(fc_path, tc_path)
@@ -988,24 +1554,41 @@ class TrainingWorker(threading.Thread):
 
         if n_fc == n_tc:
             self.log(
-                f"✅ Class cap: {n_fc} falsecall | {n_tc} truecall — already 1:1."
+                f"Class cap: {n_fc} falsecall | {n_tc} truecall — already 1:1."
             )
             return
 
         if n_fc > n_tc:
             excess = n_fc - n_tc
-            to_remove = random.sample(fc_imgs, excess)
+            by_crd = defaultdict(list)
+            for f in fc_imgs:
+                by_crd[extract_crd(f)].append(f)
+            for bucket in by_crd.values():
+                random.shuffle(bucket)
+
+            crd_keys = list(by_crd.keys())
+            random.shuffle(crd_keys)
+
+            to_remove = []
+            while len(to_remove) < excess:
+                largest_crd = max(crd_keys, key=lambda k: len(by_crd[k]))
+                if not by_crd[largest_crd]:
+                    break
+                to_remove.append(by_crd[largest_crd].pop())
+
+            preserved_crds = sum(1 for b in by_crd.values() if b)
             removed_from = fc_path
             self.log(
-                f"✂️ Class cap: falsecall ({n_fc}) > truecall ({n_tc}). "
-                f"Removing {excess} random falsecall image(s) to enforce 1:1 ratio."
+                f"Class cap (falsecall CRD-preserving): falsecall ({n_fc}) > truecall ({n_tc}). "
+                f"Removing {excess} image(s) from largest CRD buckets first "
+                f"(preserving {preserved_crds}/{len(by_crd)} CRDs)."
             )
         else:
             excess = n_tc - n_fc
             to_remove = random.sample(tc_imgs, excess)
             removed_from = tc_path
             self.log(
-                f"✂️ Class cap: truecall ({n_tc}) > falsecall ({n_fc}). "
+                f"Class cap: truecall ({n_tc}) > falsecall ({n_fc}). "
                 f"Removing {excess} random truecall image(s) to enforce 1:1 ratio."
             )
 
@@ -1015,15 +1598,70 @@ class TrainingWorker(threading.Thread):
             try:
                 os.remove(os.path.join(removed_from, f))
             except Exception as e:
-                self.log(f"⚠️ Could not remove '{f}': {e}")
+                self.log(f"Could not remove '{f}': {e}")
 
         final = min(n_fc, n_tc)
         self.log(
-            f"✅ Class cap complete: {final} falsecall | {final} truecall (strict 1:1)."
+            f"Class cap complete: {final} falsecall | {final} truecall (strict 1:1)."
         )
 
+    def _verify_falsecall_crd_split_gate(self, input_crd_counts: dict):
+        """
+        Verify that every falsecall CRD is distributed across splits on disk:
+          - orig_cnt >= 1: must appear in train
+          - orig_cnt >= 2: must appear in train and test
+          - orig_cnt >= 3: must appear in train, test, AND val
+        Raises RuntimeError if any gate invariant is violated.
+        """
+        split_files = {}
+        split_crds = {}
+        for sub in ("train", "test", "val"):
+            d = os.path.join(self.dataset_path, sub, "falsecall")
+            files = (
+                [f for f in os.listdir(d) if f.lower().endswith(IMG_EXT)]
+                if os.path.isdir(d)
+                else []
+            )
+            split_files[sub] = files
+            split_crds[sub] = {extract_crd(f) for f in files}
+
+        violations = []
+        small_crds = []
+        for crd, orig_cnt in sorted(input_crd_counts.items()):
+            if orig_cnt >= 1 and crd not in split_crds["train"]:
+                violations.append(f"{crd}({orig_cnt}) missing from train")
+            if orig_cnt >= 2 and crd not in split_crds["test"]:
+                violations.append(f"{crd}({orig_cnt}) missing from test")
+            if orig_cnt >= 3 and crd not in split_crds["val"]:
+                violations.append(f"{crd}({orig_cnt}) missing from val")
+            if orig_cnt < 3:
+                small_crds.append((crd, orig_cnt))
+
+        if violations:
+            self.log(
+                f"Split Gate (falsecall) FAILED with {len(violations)} violation(s): "
+                + "; ".join(violations[:10])
+            )
+            raise RuntimeError(
+                f"Falsecall CRD Split Gate FAILED: {'; '.join(violations[:10])}"
+            )
+
+        self.log(
+            f"Split Gate (falsecall) PASSED: {len(input_crd_counts)} CRD(s) | "
+            f"train={len(split_files['train'])} ({len(split_crds['train'])} CRDs), "
+            f"test={len(split_files['test'])} ({len(split_crds['test'])} CRDs), "
+            f"val={len(split_files['val'])} ({len(split_crds['val'])} CRDs)"
+        )
+        if small_crds:
+            examples = ", ".join(f"{c}({cnt})" for c, cnt in small_crds[:8])
+            suffix = ", ..." if len(small_crds) > 8 else ""
+            self.log(
+                f"Split Gate note: {len(small_crds)} CRD(s) had <3 images "
+                f"(cannot fill all 3 splits): {examples}{suffix}"
+            )
+
     def split_dataset_logic(self):
-        # 4. SPLIT DATASET (Train 70%, Val 20%, Test 10%)
+        # 4. SPLIT DATASET (Train 70%, Test 20%, Val 10%)
         all_items = [
             d
             for d in os.listdir(self.dataset_path)
@@ -1041,56 +1679,129 @@ class TrainingWorker(threading.Thread):
                 continue
 
             valid_classes += 1
-            for sub in ["train", "val", "test"]:
+            for sub in ["train", "test", "val"]:
                 os.makedirs(os.path.join(self.dataset_path, sub, cls), exist_ok=True)
 
-            random.shuffle(imgs)
-            n = len(imgs)
-            if n == 1:
-                # Copy to train and move to val so both splits have at least 1 image for YOLO
-                dst_train = os.path.join(self.dataset_path, "train", cls, imgs[0])
-                dst_val = os.path.join(self.dataset_path, "val", cls, imgs[0])
-                shutil.copy2(os.path.join(src, imgs[0]), dst_train)
-                shutil.move(os.path.join(src, imgs[0]), dst_val)
-            else:
-                train_cnt = max(1, int(n * 0.7))
-                val_cnt = max(1, int(n * 0.2))
+            if cls == "falsecall":
+                # Branch A: CRD-stratified 70/20/10 (train/test/val) split + Gate
+                by_crd = defaultdict(list)
+                for f in imgs:
+                    by_crd[extract_crd(f)].append(f)
+                input_crd_counts = {crd: len(files) for crd, files in by_crd.items()}
 
                 tasks = []
-                for i, f in enumerate(imgs):
-                    if i < train_cnt:
-                        sub = "train"
-                    elif i < train_cnt + val_cnt:
-                        sub = "val"
-                    else:
-                        sub = "test"
-                    tasks.append(
-                        (
-                            os.path.join(src, f),
-                            os.path.join(self.dataset_path, sub, cls, f),
-                        )
+                for crd in sorted(by_crd.keys()):
+                    crd_imgs = by_crd[crd]
+                    random.shuffle(crd_imgs)
+                    train_cnt, test_cnt, val_cnt = compute_crd_split_counts(
+                        len(crd_imgs)
                     )
+                    for i, f in enumerate(crd_imgs):
+                        if i < train_cnt:
+                            sub = "train"
+                        elif i < train_cnt + test_cnt:
+                            sub = "test"
+                        else:
+                            sub = "val"
+                        tasks.append(
+                            (
+                                os.path.join(src, f),
+                                os.path.join(self.dataset_path, sub, cls, f),
+                            )
+                        )
 
                 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
                     list(ex.map(lambda x: shutil.move(x[0], x[1]), tasks))
 
-            # Edge case: ensure val is not empty (required by YOLO-cls)
-            val_dir = os.path.join(self.dataset_path, "val", cls)
-            train_dir = os.path.join(self.dataset_path, "train", cls)
-            if os.path.exists(val_dir) and not os.listdir(val_dir) and os.path.exists(train_dir):
-                t_imgs = [f for f in os.listdir(train_dir) if f.lower().endswith(IMG_EXT)]
-                if t_imgs:
-                    shutil.copy2(
-                        os.path.join(train_dir, t_imgs[0]),
-                        os.path.join(val_dir, t_imgs[0]),
+                # Edge case: ensure val is not empty (required by YOLO-cls)
+                val_dir = os.path.join(self.dataset_path, "val", cls)
+                train_dir = os.path.join(self.dataset_path, "train", cls)
+                if (
+                    os.path.exists(val_dir)
+                    and not os.listdir(val_dir)
+                    and os.path.exists(train_dir)
+                ):
+                    t_imgs = [
+                        f for f in os.listdir(train_dir) if f.lower().endswith(IMG_EXT)
+                    ]
+                    if t_imgs:
+                        shutil.copy2(
+                            os.path.join(train_dir, t_imgs[0]),
+                            os.path.join(val_dir, t_imgs[0]),
+                        )
+
+                self._verify_falsecall_crd_split_gate(input_crd_counts)
+            else:
+                # Branch B: Standard random 70/20/10 (train/test/val) split, no CRD gate
+                random.shuffle(imgs)
+                n = len(imgs)
+                if n == 1:
+                    # Copy to train and move to val so both splits have at least 1 image for YOLO
+                    dst_train = os.path.join(self.dataset_path, "train", cls, imgs[0])
+                    dst_val = os.path.join(self.dataset_path, "val", cls, imgs[0])
+                    shutil.copy2(os.path.join(src, imgs[0]), dst_train)
+                    shutil.move(os.path.join(src, imgs[0]), dst_val)
+                    train_out, test_out, val_out = 1, 0, 1
+                elif n == 2:
+                    shutil.move(
+                        os.path.join(src, imgs[0]),
+                        os.path.join(self.dataset_path, "train", cls, imgs[0]),
                     )
+                    shutil.move(
+                        os.path.join(src, imgs[1]),
+                        os.path.join(self.dataset_path, "val", cls, imgs[1]),
+                    )
+                    train_out, test_out, val_out = 1, 0, 1
+                else:
+                    train_cnt, test_cnt, val_cnt = compute_crd_split_counts(n)
+                    tasks = []
+                    for i, f in enumerate(imgs):
+                        if i < train_cnt:
+                            sub = "train"
+                        elif i < train_cnt + test_cnt:
+                            sub = "test"
+                        else:
+                            sub = "val"
+                        tasks.append(
+                            (
+                                os.path.join(src, f),
+                                os.path.join(self.dataset_path, sub, cls, f),
+                            )
+                        )
+
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+                        list(ex.map(lambda x: shutil.move(x[0], x[1]), tasks))
+                    train_out, test_out, val_out = train_cnt, test_cnt, val_cnt
+
+                # Edge case: ensure val is not empty (required by YOLO-cls)
+                val_dir = os.path.join(self.dataset_path, "val", cls)
+                train_dir = os.path.join(self.dataset_path, "train", cls)
+                if (
+                    os.path.exists(val_dir)
+                    and not os.listdir(val_dir)
+                    and os.path.exists(train_dir)
+                ):
+                    t_imgs = [
+                        f for f in os.listdir(train_dir) if f.lower().endswith(IMG_EXT)
+                    ]
+                    if t_imgs:
+                        shutil.copy2(
+                            os.path.join(train_dir, t_imgs[0]),
+                            os.path.join(val_dir, t_imgs[0]),
+                        )
+                        val_out += 1
+
+                self.log(
+                    f"Split ({cls}): {n} image(s) -> train={train_out}, "
+                    f"test={test_out}, val={val_out} (standard 70/20/10, no CRD gate)"
+                )
 
             # Clean up the original unsplit folder to save disk space
             safe_rmtree(src)
 
         if valid_classes < 2:
             self.log(
-                f"⚠️ Found only {valid_classes} valid class(es). Training will proceed with a single class."
+                f"Found only {valid_classes} valid class(es). Training will proceed with a single class."
             )
 
 
@@ -1114,6 +1825,93 @@ class AutoTrainScanWorker(QThread):
             import traceback
 
             self.scan_error.emit(str(e) + "\n" + traceback.format_exc())
+
+
+def get_image_counts(model_name: str, network_source_text: str, template_text: str):
+    """Count False Call and True Call images across Project Learning and Good Image sources."""
+    al_fc = 0
+    al_tc = 0
+    if "Auto-Scan" in network_source_text:
+        for base in PROJECT_LEARNING_PATHS:
+            model_dir = find_model_folder(base, model_name)
+            if model_dir:
+                al_fc += count_images(os.path.join(model_dir, FC_FOLDER))
+                al_tc += count_images(os.path.join(model_dir, TC_FOLDER))
+    else:
+        al_base = network_source_text.strip()
+        model_dir = find_model_folder(al_base, model_name)
+        if model_dir:
+            al_fc = count_images(os.path.join(model_dir, FC_FOLDER))
+            al_tc = count_images(os.path.join(model_dir, TC_FOLDER))
+
+    if "Auto-Scan" in template_text:
+        gt_dir = find_good_template_folder(model_name)
+    else:
+        gt_base = template_text.strip()
+        if _normalize(os.path.basename(os.path.normpath(gt_base))) == _normalize(
+            model_name
+        ):
+            gt_dir = gt_base
+        else:
+            gt_dir = find_model_folder(gt_base, model_name)
+
+    gt_fc = 0
+    gt_tc = 0
+    if gt_dir and os.path.exists(gt_dir):
+        for fc_candidate in ["False Call", "falsecall", "FalseCall", "FC"]:
+            p = os.path.join(gt_dir, fc_candidate)
+            if os.path.isdir(p):
+                gt_fc = count_images_recursive(p)
+                break
+        for tc_candidate in ["True Call", "truecall", "TrueCall", "TC"]:
+            p = os.path.join(gt_dir, tc_candidate)
+            if os.path.isdir(p):
+                gt_tc = count_images_recursive(p)
+                break
+
+    total_fc = al_fc + gt_fc
+    total_tc = al_tc + gt_tc
+    return al_fc, al_tc, gt_fc, gt_tc, total_fc, total_tc
+
+
+class SourceScanWorker(QThread):
+    """Background worker that scans network weights and image counts without blocking the UI."""
+
+    scan_finished = pyqtSignal(int, object)
+
+    def __init__(
+        self,
+        request_id: int,
+        model_name: str,
+        network_source_text: str,
+        template_text: str,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.request_id = request_id
+        self.model_name = model_name
+        self.network_source_text = network_source_text
+        self.template_text = template_text
+
+    def run(self):
+        weights_mtime = None
+        w_path = os.path.join(WEIGHTS_DIR, f"{self.model_name}.pt")
+        try:
+            if os.path.exists(w_path):
+                weights_mtime = os.path.getmtime(w_path)
+        except OSError:
+            weights_mtime = None
+
+        counts = get_image_counts(
+            self.model_name, self.network_source_text, self.template_text
+        )
+        self.scan_finished.emit(
+            self.request_id,
+            {
+                "weights_mtime": weights_mtime,
+                "counts": counts,
+            },
+        )
 
 
 class AutoTrainingBatchWorker(threading.Thread):
@@ -1144,7 +1942,7 @@ class AutoTrainingBatchWorker(threading.Thread):
 
         for idx, item in enumerate(self.candidate_models, 1):
             if self._is_stopped:
-                self.log("🛑 [Auto-Train Batch] Cancelled by user.")
+                self.log("[Auto-Train Batch] Cancelled by user.")
                 break
 
             model_name = item["model_name"]
@@ -1152,8 +1950,8 @@ class AutoTrainingBatchWorker(threading.Thread):
             img_count = item["count"]
 
             self.log(f"\n==================================================")
-            self.log(f"🔄 [{idx}/{total}] Auto-Training Model: {model_name}")
-            self.log(f"📁 Good Sample Source: {folder_path} ({img_count} images)")
+            self.log(f"[{idx}/{total}] Auto-Training Model: {model_name}")
+            self.log(f"Good Sample Source: {folder_path} ({img_count} images)")
             self.log(f"==================================================")
 
             model_cfg = dict(self.base_config)
@@ -1169,7 +1967,7 @@ class AutoTrainingBatchWorker(threading.Thread):
 
             if self._is_stopped:
                 self.log(
-                    f"🛑 [Auto-Train Batch] Stopped during training of {model_name}."
+                    f"[Auto-Train Batch] Stopped during training of {model_name}."
                 )
                 break
 
@@ -1182,17 +1980,17 @@ class AutoTrainingBatchWorker(threading.Thread):
             if os.path.exists(expected_pt) or os.path.exists(local_pt):
                 success_count += 1
                 self.log(
-                    f"✅ [{idx}/{total}] Successfully auto-trained and deployed weights for: {model_name}"
+                    f"[{idx}/{total}] Successfully auto-trained and deployed weights for: {model_name}"
                 )
             else:
                 failed_count += 1
                 self.log(
-                    f"⚠️ [{idx}/{total}] Completed training for {model_name}, but weight file was not found."
+                    f"[{idx}/{total}] Completed training for {model_name}, but weight file was not found."
                 )
 
         if not self._is_stopped:
             self.log(
-                f"\n🎉 [Auto-Train Batch] Batch process complete! Success: {success_count}/{total}, Failed/Incomplete: {failed_count}"
+                f"\n[Auto-Train Batch] Batch process complete! Success: {success_count}/{total}, Failed/Incomplete: {failed_count}"
             )
             self.signal.safe_finished(
                 True, f"Auto-Train Batch ({success_count}/{total} trained)"
@@ -1210,6 +2008,13 @@ class TrainingUI(QMainWindow):
         self.signal.log_message.connect(self.append_log)
         self.signal.epoch_progress.connect(self.update_progress)
         self.signal.finished.connect(self.on_complete)
+        self._scan_request_id = 0
+        self._scan_workers = set()
+        self._scan_debounce_timer = QTimer(self)
+        self._scan_debounce_timer.setSingleShot(True)
+        self._scan_debounce_timer.setInterval(400)
+        self._scan_debounce_timer.timeout.connect(self._scan_sources)
+
         self.load_config_file()
         self.setup_ui()
         self.apply_industrial_theme()
@@ -1262,7 +2067,7 @@ class TrainingUI(QMainWindow):
         self.auto_train_btn.setFont(QFont("Segoe UI", 11, QFont.Bold))
         self.auto_train_btn.setCursor(Qt.PointingHandCursor)
         self.auto_train_btn.setToolTip(
-            "Scan Good Sample directory and auto-train models with missing weights (> 300 images)"
+            "Scan Good Template Learning (all Bays) and auto-train ready models (10/10 PASS boards, missing .pt weights)"
         )
         self.auto_train_btn.clicked.connect(self.start_auto_train_flow)
 
@@ -1296,7 +2101,7 @@ class TrainingUI(QMainWindow):
         p_grid.setSpacing(10)
 
         p_grid.addWidget(QLabel("Model Name:"), 0, 0)
-        self.model_name_entry = QLineEdit("KEN9122-66681-004-3D-T")
+        self.model_name_entry = QLineEdit("Enter Model Name")
         p_grid.addWidget(self.model_name_entry, 0, 1)
 
         p_grid.addWidget(QLabel("Project Learning Source:"), 1, 0)
@@ -1363,16 +2168,16 @@ class TrainingUI(QMainWindow):
         self.data_status_lbl.setWordWrap(True)
         src_grid.addWidget(self.data_status_lbl, 8, 0, 1, 3)
 
-        refresh_btn = QPushButton("🔍  Refresh Scan")
+        refresh_btn = QPushButton("Refresh Scan")
         refresh_btn.setToolTip("Re-scan network folders for available images.")
         refresh_btn.clicked.connect(self._scan_sources)
         src_grid.addWidget(refresh_btn, 9, 0, 1, 3)
 
         m_layout.addWidget(src_group)
 
-        self.model_name_entry.textChanged.connect(self._scan_sources)
-        self.network_source_combo.currentTextChanged.connect(self._scan_sources)
-        self.template_combo.currentTextChanged.connect(self._scan_sources)
+        self.model_name_entry.textChanged.connect(self._schedule_scan_sources)
+        self.network_source_combo.currentTextChanged.connect(self._schedule_scan_sources)
+        self.template_combo.currentTextChanged.connect(self._schedule_scan_sources)
 
         self.progress = QProgressBar()
         self.progress.setFormat("Overall Progress: %p%")
@@ -1401,69 +2206,68 @@ class TrainingUI(QMainWindow):
         self._scan_sources()
 
     def _get_image_counts(self, model_name):
-        al_fc = 0
-        al_tc = 0
-        if "Auto-Scan" in self.network_source_combo.currentText():
-            for base in PROJECT_LEARNING_PATHS:
-                model_dir = find_model_folder(base, model_name)
-                if model_dir:
-                    al_fc += count_images(os.path.join(model_dir, FC_FOLDER))
-                    al_tc += count_images(os.path.join(model_dir, TC_FOLDER))
-        else:
-            al_base = self.network_source_combo.currentText().strip()
-            model_dir = find_model_folder(al_base, model_name)
-            if model_dir:
-                al_fc = count_images(os.path.join(model_dir, FC_FOLDER))
-                al_tc = count_images(os.path.join(model_dir, TC_FOLDER))
+        return get_image_counts(
+            model_name,
+            self.network_source_combo.currentText(),
+            self.template_combo.currentText(),
+        )
 
-        if "Auto-Scan" in self.template_combo.currentText():
-            gt_dir = find_good_template_folder(model_name)
-        else:
-            gt_base = self.template_combo.currentText().strip()
-            if _normalize(os.path.basename(os.path.normpath(gt_base))) == _normalize(model_name):
-                gt_dir = gt_base
-            else:
-                gt_dir = find_model_folder(gt_base, model_name)
-
-        gt_fc = 0
-        gt_tc = 0
-        if gt_dir and os.path.exists(gt_dir):
-            for fc_candidate in ["False Call", "falsecall", "FalseCall", "FC"]:
-                p = os.path.join(gt_dir, fc_candidate)
-                if os.path.isdir(p):
-                    gt_fc = count_images_recursive(p)
-                    break
-            for tc_candidate in ["True Call", "truecall", "TrueCall", "TC"]:
-                p = os.path.join(gt_dir, tc_candidate)
-                if os.path.isdir(p):
-                    gt_tc = count_images_recursive(p)
-                    break
-
-        total_fc = al_fc + gt_fc
-        total_tc = al_tc + gt_tc
-        return al_fc, al_tc, gt_fc, gt_tc, total_fc, total_tc
+    def _schedule_scan_sources(self):
+        """Debounce rapid text edits before launching a background source scan."""
+        if not self.model_name_entry.text().strip():
+            self._scan_debounce_timer.stop()
+            self._scan_request_id += 1
+            self._reset_scan_labels()
+            return
+        self.data_status_lbl.setText("Scanning sources...")
+        self.data_status_lbl.setStyleSheet("color: #64748b;")
+        self._scan_debounce_timer.start()
 
     def _scan_sources(self):
+        self._scan_debounce_timer.stop()
         model_name = self.model_name_entry.text().strip()
         if not model_name:
+            self._scan_request_id += 1
             self._reset_scan_labels()
             return
 
-        w_path = os.path.join(WEIGHTS_DIR, f"{model_name}.pt")
-        if os.path.exists(w_path):
-            mtime = os.path.getmtime(w_path)
-            dt_str = datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
+        self._scan_request_id += 1
+        req_id = self._scan_request_id
+        self.weights_status_lbl.setText('<span style="color:#64748b;">Checking...</span>')
+        self.data_status_lbl.setText("Scanning sources...")
+        self.data_status_lbl.setStyleSheet("color: #64748b;")
+
+        worker = SourceScanWorker(
+            req_id,
+            model_name,
+            self.network_source_combo.currentText(),
+            self.template_combo.currentText(),
+            self,
+        )
+        self._scan_workers.add(worker)
+        worker.scan_finished.connect(self._on_source_scan_finished)
+        worker.finished.connect(lambda w=worker: self._scan_workers.discard(w))
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_source_scan_finished(self, request_id: int, result: dict):
+        if request_id != self._scan_request_id:
+            return
+
+        weights_mtime = result["weights_mtime"]
+        if weights_mtime is not None:
+            dt_str = datetime.datetime.fromtimestamp(weights_mtime).strftime(
+                "%Y-%m-%d %H:%M"
+            )
             self.weights_status_lbl.setText(
-                f'<span style="color:#16a34a;">✅ Found (Updated: {dt_str})</span>'
+                f'<span style="color:#16a34a;">Found (Updated: {dt_str})</span>'
             )
         else:
             self.weights_status_lbl.setText(
-                '<span style="color:#ef4444;">❌ Not Found</span>'
+                '<span style="color:#ef4444;">Not Found</span>'
             )
 
-        al_fc, al_tc, gt_fc, gt_tc, total_fc, total_tc = self._get_image_counts(
-            model_name
-        )
+        al_fc, al_tc, gt_fc, gt_tc, total_fc, total_tc = result["counts"]
 
         self.al_fc_lbl.setText(self._count_html(al_fc))
         self.al_tc_lbl.setText(self._count_html(al_tc))
@@ -1476,23 +2280,23 @@ class TrainingUI(QMainWindow):
         color = "#16a34a"
 
         if al_fc == 0 and al_tc == 0:
-            msgs.append("⚠️  Project Learning is empty for this model.")
+            msgs.append("Project Learning is empty for this model.")
         if gt_fc == 0 and gt_tc == 0:
-            msgs.append("ℹ️  Good Images: 0 images (not in good image source).")
+            msgs.append("Good Images: 0 images (not in good image source).")
         else:
-            msgs.append(f"✅  Good Images: {gt_fc} False Call | {gt_tc} True Call.")
+            msgs.append(f"Good Images: {gt_fc} False Call | {gt_tc} True Call.")
 
         if total_fc == 0 and total_tc == 0:
-            msgs.append("❌  No data found in any source.")
+            msgs.append("No data found in any source.")
             color = "#ef4444"
         elif total_fc == 0:
-            msgs.append("❌  No False Call images found.")
+            msgs.append("No False Call images found.")
             color = "#f59e0b"
         elif total_tc == 0:
-            msgs.append("⚠️  No True Call images found.")
+            msgs.append("No True Call images found.")
             color = "#f59e0b"
         else:
-            msgs.append("✅  Data found. Ready to train.")
+            msgs.append("Data found. Ready to train.")
 
         self.data_status_lbl.setText("\n".join(msgs))
         self.data_status_lbl.setStyleSheet(f"color: {color};")
@@ -1675,20 +2479,21 @@ class TrainingUI(QMainWindow):
                 "ModelTraining", "auto_train_min_images", fallback=300
             )
 
-            if not os.path.exists(good_sample_dir):
+            base_gtl = _resolve_good_template_base(good_sample_dir)
+            if not os.path.exists(base_gtl):
                 QMessageBox.warning(
                     self,
                     "Directory Error",
-                    f"Good Sample directory does not exist:\n{good_sample_dir}\n\nPlease update the path in Settings -> Model Training.",
+                    f"Good Template Learning directory does not exist:\n{base_gtl}\n\nPlease update the path in Settings -> Model Training.",
                 )
                 return
 
-            self.append_log(f"🔍 Scanning Good Sample directory: {good_sample_dir}")
-            self.append_log(f"📁 Target Weights directory: {weights_dir}")
-            self.append_log(f"📊 Image count threshold: > {min_images} images")
+            self.append_log(f"Scanning Good Template Learning (all Bays): {base_gtl}")
+            self.append_log(f"Target Weights directory: {weights_dir}")
             self.append_log(
-                f"⏳ Please wait, scanning may take several minutes depending on network speed..."
+                f"Readiness rule: {BOARD_READINESS_TARGET}/{BOARD_READINESS_TARGET} MES-TIS PASS boards (Last 5 Months, synced with Web Dashboard)"
             )
+            self.append_log("Checking live labelling CSVs and image folders...")
 
             self.start_btn.setEnabled(False)
             if hasattr(self, "auto_train_btn"):
@@ -1709,7 +2514,7 @@ class TrainingUI(QMainWindow):
             import traceback
 
             err_str = traceback.format_exc()
-            self.append_log(f"❌ Error in Auto-Train setup:\n{err_str}")
+            self.append_log(f"Error in Auto-Train setup:\n{err_str}")
             QMessageBox.critical(
                 self, "Error", f"Failed to setup Auto-Train:\n{str(e)}"
             )
@@ -1718,7 +2523,7 @@ class TrainingUI(QMainWindow):
                 self.auto_train_btn.setEnabled(True)
 
     def on_scan_error(self, err_str):
-        self.append_log(f"❌ Error during Auto-Train scan:\n{err_str}")
+        self.append_log(f"Error during Auto-Train scan:\n{err_str}")
         QMessageBox.critical(self, "Error", f"Failed to scan Auto-Train:\n{err_str}")
         self.start_btn.setEnabled(True)
         if hasattr(self, "auto_train_btn"):
@@ -1727,12 +2532,13 @@ class TrainingUI(QMainWindow):
     def on_scan_finished(
         self, eligible_models, good_sample_dir, weights_dir, min_images, config_parser
     ):
+        base_gtl = _resolve_good_template_base(good_sample_dir)
         if not eligible_models:
             QMessageBox.information(
                 self,
                 "Auto-Train Scan",
-                f"No missing model weights found in weights directory with strictly more than {min_images} images in Good Sample directory.\n\n"
-                f"Good Sample Dir: {good_sample_dir}\n"
+                f"No untrained models found with {BOARD_READINESS_TARGET}/{BOARD_READINESS_TARGET} PASS boards (Last 5 Months) across Good Template Learning.\n\n"
+                f"Good Template Root: {base_gtl}\n"
                 f"Weights Dir: {weights_dir}",
             )
             self.start_btn.setEnabled(True)
@@ -1740,10 +2546,26 @@ class TrainingUI(QMainWindow):
                 self.auto_train_btn.setEnabled(True)
             return
 
-        msg = f"Found {len(eligible_models)} model(s) missing weights with > {min_images} images:\n\n"
-        for item in eligible_models:
-            msg += f"• {item['model_name']} ({item['count']} images)\n  Path: {item['folder']}\n"
-        msg += f"\nWeights destination: {weights_dir}\n\nDo you want to start auto-training these models now?"
+        self.append_log(
+            f"Found {len(eligible_models)} ready-to-train model(s) ({BOARD_READINESS_TARGET}/{BOARD_READINESS_TARGET} PASS boards, missing weights):"
+        )
+        for idx, item in enumerate(eligible_models, 1):
+            b_prog = f"{item.get('boards_qty', BOARD_READINESS_TARGET)}/{item.get('target_boards', BOARD_READINESS_TARGET)}"
+            self.append_log(
+                f"  {idx:02d}. {item['model_name']} [{b_prog} boards, {item['count']} images] -> {item['folder']}"
+            )
+
+        max_preview = 20
+        msg = (
+            f"Found {len(eligible_models)} ready-to-train model(s) "
+            f"({BOARD_READINESS_TARGET}/{BOARD_READINESS_TARGET} PASS boards, missing .pt weights):\n\n"
+        )
+        for item in eligible_models[:max_preview]:
+            b_prog = f"{item.get('boards_qty', BOARD_READINESS_TARGET)}/{item.get('target_boards', BOARD_READINESS_TARGET)}"
+            msg += f"• {item['model_name']} ({b_prog} boards, {item['count']} imgs)\n"
+        if len(eligible_models) > max_preview:
+            msg += f"\n... and {len(eligible_models) - max_preview} more model(s) (full list with paths printed in Training Log).\n"
+        msg += f"\nWeights destination: {weights_dir}\n\nDo you want to start auto-training these {len(eligible_models)} models now?"
 
         reply = QMessageBox.question(
             self,
@@ -1786,6 +2608,9 @@ class TrainingUI(QMainWindow):
             "training_metrics_dir",
             fallback=TRAINING_METRICS_DIR,
         ).strip()
+        max_images_per_crd = config_parser.getint(
+            "ModelTraining", "max_images_per_crd", fallback=DEFAULT_MAX_IMAGES_PER_CRD
+        )
 
         base_config = {
             "network_source": "Auto-Scan All Paths (Recommended)",
@@ -1801,6 +2626,7 @@ class TrainingUI(QMainWindow):
             "enable_dataset_backup": enable_dataset_backup,
             "training_archive_dir": training_archive_dir,
             "training_metrics_dir": training_metrics_dir,
+            "max_images_per_crd": max_images_per_crd,
         }
 
         self.start_btn.setEnabled(False)
@@ -1811,7 +2637,7 @@ class TrainingUI(QMainWindow):
         self.stop_btn.setProperty("status", "idle")
         self.update_button_styles()
 
-        self.status_indicator.setText("🟢 ONLINE")
+        self.status_indicator.setText("ONLINE")
         self.blink_timer.start(500)
 
         try:
@@ -1823,7 +2649,7 @@ class TrainingUI(QMainWindow):
             import traceback
 
             err_str = traceback.format_exc()
-            self.append_log(f"❌ Error starting batch worker:\n{err_str}")
+            self.append_log(f"Error starting batch worker:\n{err_str}")
             QMessageBox.critical(
                 self, "Error", f"Failed to start batch worker:\n{str(e)}"
             )
@@ -1893,6 +2719,11 @@ class TrainingUI(QMainWindow):
                 "training_metrics_dir",
                 fallback=TRAINING_METRICS_DIR,
             ).strip()
+            max_images_per_crd = config_parser.getint(
+                "ModelTraining",
+                "max_images_per_crd",
+                fallback=DEFAULT_MAX_IMAGES_PER_CRD,
+            )
             cfg_net_dir = config_parser.get("Paths", "weights_dir", fallback="").strip()
             network_weights_dir = cfg_net_dir if cfg_net_dir else WEIGHTS_DIR
             local_weights_dir = os.path.join(os.getcwd(), "weights")
@@ -1914,6 +2745,7 @@ class TrainingUI(QMainWindow):
                 "enable_dataset_backup": enable_dataset_backup,
                 "training_archive_dir": training_archive_dir,
                 "training_metrics_dir": training_metrics_dir,
+                "max_images_per_crd": max_images_per_crd,
             }
             self.start_btn.setEnabled(False)
             if hasattr(self, "auto_train_btn"):
@@ -1943,7 +2775,7 @@ class TrainingUI(QMainWindow):
     def stop_training(self):
         if hasattr(self, "worker") and self.worker.is_alive():
             self.worker.stop()
-            self.append_log("🛑 Stop command sent. Aborting operations...")
+            self.append_log("Stop command sent. Aborting operations...")
             self.stop_btn.setEnabled(False)
             self.stop_btn.setProperty("status", "stopped")
             self.update_button_styles()

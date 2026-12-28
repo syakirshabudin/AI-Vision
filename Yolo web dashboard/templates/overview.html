@@ -1,0 +1,833 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header-banner">
+    <div class="page-header-title">
+        <h1>Overview</h1>
+        <p>Consolidated YOLO AI inspection metrics &amp; logs combined across all summary INI files in <code>{{ summary_dir }}</code>.</p>
+    </div>
+    <div class="filter-group-single-line" style="flex: 0 0 auto;">
+        <span style="font-size: 0.78rem; color: var(--text-muted); margin-right: 4px;">Last Updated: <strong id="last-updated-text" style="color: var(--text-primary);">{{ stats.last_updated|default('Just now') }}</strong></span>
+        <button onclick="refreshData()" id="btn-refresh" class="btn-action btn-action-outline">
+            <span id="refresh-spinner" style="display:none;">Loading... </span>
+            <span>Refresh</span>
+        </button>
+        <button onclick="exportTableToCSV()" class="btn-action btn-action-primary">
+            <span>Export CSV</span>
+        </button>
+    </div>
+</div>
+
+<!-- KPI Cards Grid -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span class="kpi-label">Total Inspected</span>
+        <div class="kpi-value" id="kpi-total">{{ "{:,}".format(stats.total_inspections) }}</div>
+        <span class="kpi-subtext">Across {{ stats.files_count }} summary INI files</span>
+    </div>
+    <div class="kpi-card kpi-success">
+        <span class="kpi-label">Pass Count &amp; Yield</span>
+        <div class="kpi-value" style="color: #10b981;" id="kpi-pass">{{ "{:,}".format(stats.pass_count) }} <span style="font-size: 1.1rem; font-weight: 600;">({{ stats.pass_rate }}%)</span></div>
+        <span class="kpi-subtext">Zero-defect boards verified</span>
+    </div>
+    <div class="kpi-card kpi-danger">
+        <span class="kpi-label">Fail Count</span>
+        <div class="kpi-value" style="color: #ef4444;" id="kpi-fail">{{ "{:,}".format(stats.fail_count) }} <span style="font-size: 1.1rem; font-weight: 600;">({{ stats.fail_rate }}%)</span></div>
+        <span class="kpi-subtext">Detected defects or OCV fails</span>
+    </div>
+    <div class="kpi-card kpi-warning">
+        <span class="kpi-label">AI False Calls</span>
+        <div class="kpi-value" style="color: #f59e0b;" id="kpi-false">{{ "{:,}".format(stats.total_false_calls) }}</div>
+        <span class="kpi-subtext">AI filtered false alarms</span>
+    </div>
+    <div class="kpi-card kpi-purple">
+        <span class="kpi-label">Confirmed True Calls</span>
+        <div class="kpi-value" style="color: #a855f7;" id="kpi-true">{{ "{:,}".format(stats.total_true_calls) }}</div>
+        <span class="kpi-subtext">Verified physical anomalies</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Avg Inference Cycle</span>
+        <div class="kpi-value" id="kpi-dur">{{ stats.avg_duration }}s</div>
+        <span class="kpi-subtext">Execution duration / board</span>
+    </div>
+</div>
+
+<!-- Visual Analytics Charts -->
+<div class="charts-grid">
+    <div class="chart-card">
+        <div class="chart-card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <div>
+                <h3 class="chart-card-title" id="trend-chart-title">Daily Inspection Trend (Pass vs Fail)</h3>
+                <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600;" id="trend-chart-sub">Chronological Daily History</span>
+            </div>
+            <!-- Trend Period Switcher Buttons -->
+            <div class="trend-btn-group">
+                <button type="button" class="trend-toggle-btn active" id="btn-trend-daily" onclick="switchTrendPeriod('daily')">Daily</button>
+                <button type="button" class="trend-toggle-btn" id="btn-trend-ww" onclick="switchTrendPeriod('ww')">Workweek</button>
+                <button type="button" class="trend-toggle-btn" id="btn-trend-monthly" onclick="switchTrendPeriod('monthly')">Monthly</button>
+                <button type="button" class="trend-toggle-btn" id="btn-trend-quarterly" onclick="switchTrendPeriod('quarterly')">Quarterly</button>
+            </div>
+        </div>
+        <div class="chart-container">
+            <canvas id="trendChart"></canvas>
+        </div>
+    </div>
+    <div class="chart-card">
+        <div class="chart-card-header">
+            <h3 class="chart-card-title">Top Defect / Call Categories</h3>
+            <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600;">Occurrence Count</span>
+        </div>
+        <div class="chart-container">
+            <canvas id="defectChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- Combined Table Card with Single-Line Filters & Column Controls -->
+<div class="custom-table-card">
+    <div class="table-toolbar">
+        <!-- 1-Line Filters Toolbar -->
+        <div class="filter-group-single-line">
+            <input type="text" id="search-input" class="filter-input-compact" placeholder="Search..." oninput="applyFilters()" style="width: 170px;">
+            
+            <select id="filter-status" class="filter-select-compact" onchange="applyFilters()">
+                <option value="ALL">All Results (Pass/Fail)</option>
+                <option value="PASS">PASS Only</option>
+                <option value="FAIL">FAIL Only</option>
+            </select>
+
+            <select id="filter-machine" class="filter-select-compact" onchange="applyFilters()">
+                <option value="ALL">All Machines</option>
+                {% for m in filters.machines %}
+                <option value="{{ m }}">{{ m }}</option>
+                {% endfor %}
+            </select>
+
+            <select id="filter-model" class="filter-select-compact" onchange="applyFilters()">
+                <option value="ALL">All YOLO Models (.pt)</option>
+                {% for model in filters.models %}
+                <option value="{{ model }}">{{ model }}</option>
+                {% endfor %}
+            </select>
+
+            <select id="filter-training" class="filter-select-compact" onchange="applyFilters()">
+                <option value="ALL">All Training Status</option>
+                <option value="Trained">Trained Only</option>
+                <option value="Untrained">Untrained Only</option>
+            </select>
+
+            <select id="filter-date" class="filter-select-compact" onchange="applyFilters()">
+                <option value="ALL">All Dates</option>
+                <option value="TODAY">Today Only</option>
+                <option value="LAST7">Last 7 Days</option>
+                <option value="LAST30">Last 30 Days</option>
+            </select>
+
+            <button onclick="toggleColumnFilterRow()" class="btn-action btn-action-outline" style="padding: 5px 10px; font-size: 0.74rem;" title="Show or hide filter inputs for each column">
+                <span>Column Filters</span>
+            </button>
+
+            <button onclick="resetAllFilters()" class="btn-action btn-action-outline" style="padding: 5px 10px; font-size: 0.74rem;" title="Clear all filters">
+                <span>Clear</span>
+            </button>
+        </div>
+
+        <div style="font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0;">
+            Showing <strong id="filtered-count" style="color: var(--text-primary);">0</strong> of <strong style="color: var(--text-primary);">{{ stats.total_inspections }}</strong> records
+        </div>
+    </div>
+
+    <!-- Responsive Table with Sortable Columns & Column Filter Inputs -->
+    <div class="table-responsive">
+        <table class="custom-table" id="overview-table">
+            <thead>
+                <tr>
+                    <th style="width: 35px;">#</th>
+                    <th class="sortable-th" onclick="handleSort('start_dt')"><div class="th-content"><span>Date &amp; Time</span><span class="sort-indicator" id="sort-start_dt">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('machine')"><div class="th-content"><span>Machine</span><span class="sort-indicator" id="sort-machine">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('workcell')"><div class="th-content"><span>Workcell</span><span class="sort-indicator" id="sort-workcell">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('bay')"><div class="th-content"><span>Bay</span><span class="sort-indicator" id="sort-bay">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('server')"><div class="th-content"><span>Server</span><span class="sort-indicator" id="sort-server">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('part_no')"><div class="th-content"><span>Part Number</span><span class="sort-indicator" id="sort-part_no">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('rev')"><div class="th-content"><span>Rev</span><span class="sort-indicator" id="sort-rev">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('serial_no')"><div class="th-content"><span>Serial Number</span><span class="sort-indicator" id="sort-serial_no">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('status')"><div class="th-content"><span>Result</span><span class="sort-indicator" id="sort-status">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('model')"><div class="th-content"><span>YOLO Model</span><span class="sort-indicator" id="sort-model">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('training_status')"><div class="th-content"><span>Training Status</span><span class="sort-indicator" id="sort-training_status">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('total_cnt')"><div class="th-content"><span>Checks / False / True / OCV</span><span class="sort-indicator" id="sort-total_cnt">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('duration')"><div class="th-content"><span>Duration</span><span class="sort-indicator" id="sort-duration">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('defect_img')"><div class="th-content"><span>Image Name</span><span class="sort-indicator" id="sort-defect_img">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('defect_crd')"><div class="th-content"><span>CRD</span><span class="sort-indicator" id="sort-defect_crd">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('defect_call')"><div class="th-content"><span>Call</span><span class="sort-indicator" id="sort-defect_call">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('defect_name')"><div class="th-content"><span>Defect</span><span class="sort-indicator" id="sort-defect_name">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('file')"><div class="th-content"><span>Source File</span><span class="sort-indicator" id="sort-file">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handleSort('img_path')" style="text-align: center; width: 60px;"><div class="th-content" style="justify-content: center;"><span>Directory</span><span class="sort-indicator" id="sort-img_path">⇅</span></div></th>
+                </tr>
+                <!-- Per-Column Filter Input Row -->
+                <tr class="column-filter-row" id="column-filter-row" style="display: table-row;">
+                    <th></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Date..." oninput="setColFilter('start_dt', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Machine..." oninput="setColFilter('machine', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Workcell..." oninput="setColFilter('workcell', this.value)" style="width: 65px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Bay..." oninput="setColFilter('bay', this.value)" style="width: 50px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Server..." oninput="setColFilter('server', this.value)" style="width: 85px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Part..." oninput="setColFilter('part_no', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Rev..." oninput="setColFilter('rev', this.value)" style="width: 45px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Serial..." oninput="setColFilter('serial_no', this.value)"></th>
+                    <th>
+                        <select class="col-filter-input" onchange="setColFilter('status', this.value)">
+                            <option value="">All</option>
+                            <option value="PASS">PASS</option>
+                            <option value="FAIL">FAIL</option>
+                        </select>
+                    </th>
+                    <th><input type="text" class="col-filter-input" placeholder="Model..." oninput="setColFilter('model', this.value)"></th>
+                    <th>
+                        <select class="col-filter-input" onchange="setColFilter('training_status', this.value)">
+                            <option value="">All</option>
+                            <option value="Trained">Trained</option>
+                            <option value="Untrained">Untrained</option>
+                        </select>
+                    </th>
+                    <th></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Sec..." oninput="setColFilter('duration', this.value)" style="width: 45px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Image..." oninput="setColFilter('defect_img', this.value)" style="width: 65px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="CRD..." oninput="setColFilter('defect_crd', this.value)" style="width: 75px;"></th>
+                    <th>
+                        <select class="col-filter-input" onchange="setColFilter('defect_call', this.value)" style="width: 80px;">
+                            <option value="">All</option>
+                            <option value="truecall">truecall</option>
+                            <option value="falsecall">falsecall</option>
+                            <option value="unknown">unknown</option>
+                        </select>
+                    </th>
+                    <th><input type="text" class="col-filter-input" placeholder="Defect..." oninput="setColFilter('defect_name', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="File..." oninput="setColFilter('file', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Path..." oninput="setColFilter('img_path', this.value)" style="width: 50px;"></th>
+                </tr>
+            </thead>
+            <tbody id="table-body">
+                <tr>
+                    <td colspan="20" style="text-align: center; padding: 30px; color: var(--text-muted);">
+                        Loading combined summary records...
+                    </td>
+                </tr>
+            </tbody>
+            <!-- Frozen Sticky Table Footer -->
+            <tfoot id="overview-table-foot">
+                <tr class="freeze-total-row">
+                    <td colspan="9" style="font-weight: 800; color: var(--text-heading);">TOTAL (Filtered): <span id="overview-filtered-total">0</span> Records</td>
+                    <td id="overview-pass-fail-total" style="font-weight: 700; color: #10b981;">-</td>
+                    <td id="overview-trained-total" colspan="2" style="font-weight: 700; color: #a855f7;">-</td>
+                    <td id="overview-checks-total" style="font-weight: 700; color: var(--primary-blue);">-</td>
+                    <td id="overview-duration-total" style="font-weight: 700; color: var(--text-muted);">-</td>
+                    <td colspan="6" style="color: var(--text-secondary); font-size: 0.72rem;">Inspection records verified</td>
+                </tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <!-- Table Pagination -->
+    <div class="pagination-bar">
+        <div style="display: flex; align-items: center; gap: 8px;">
+            <span>Rows per page:</span>
+            <select id="rows-per-page" class="filter-select-compact" onchange="changePageSize()" style="padding: 3px 8px; font-size: 0.76rem;">
+                <option value="25">25</option>
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+            </select>
+            <span id="page-info" style="margin-left: 10px;">Page 1 of 1</span>
+        </div>
+
+        <div class="pagination-btns">
+            <button class="btn-page" id="btn-first" onclick="goToPage(1)" title="First Page">&laquo;</button>
+            <button class="btn-page" id="btn-prev" onclick="prevPage()" title="Previous Page">&lsaquo; Prev</button>
+            <span id="page-number-display" style="padding: 5px 12px; font-weight: 700; color: var(--primary-blue);">1</span>
+            <button class="btn-page" id="btn-next" onclick="nextPage()" title="Next Page">Next &rsaquo;</button>
+            <button class="btn-page" id="btn-last" onclick="goToLastPage()" title="Last Page">&raquo;</button>
+        </div>
+    </div>
+</div>
+
+<!-- Embedded JSON Data to completely avoid script syntax errors in IDE -->
+<script id="trend-data-json" type="application/json">{{ (charts.daily_trend if charts.daily_trend is defined else [])|tojson|safe }}</script>
+<script id="ww-data-json" type="application/json">{{ (charts.ww_trend if charts.ww_trend is defined else [])|tojson|safe }}</script>
+<script id="monthly-data-json" type="application/json">{{ (charts.monthly_trend if charts.monthly_trend is defined else [])|tojson|safe }}</script>
+<script id="quarterly-data-json" type="application/json">{{ (charts.quarterly_trend if charts.quarterly_trend is defined else [])|tojson|safe }}</script>
+<script id="defect-data-json" type="application/json">{{ (charts.top_defects if charts.top_defects is defined else [])|tojson|safe }}</script>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let allRecords = [];
+let filteredRecords = [];
+let currentPage = 1;
+let pageSize = 50;
+let currentSortColumn = null;
+let currentSortDirection = 'asc';
+const columnFilters = {};
+
+let chartTrendInstance = null;
+let chartDefectInstance = null;
+
+// Parse chart datasets
+const allTrendDatasets = {
+    daily: { title: 'Daily Inspection Trend (Pass vs Fail)', sub: 'Chronological Daily History', data: JSON.parse(document.getElementById('trend-data-json').textContent || '[]') },
+    ww: { title: 'Workweek Inspection Trend (Pass vs Fail)', sub: 'Aggregated by Manufacturing Workweek', data: JSON.parse(document.getElementById('ww-data-json').textContent || '[]') },
+    monthly: { title: 'Monthly Inspection Trend (Pass vs Fail)', sub: 'Aggregated by Month', data: JSON.parse(document.getElementById('monthly-data-json').textContent || '[]') },
+    quarterly: { title: 'Quarterly Inspection Trend (Pass vs Fail)', sub: 'Aggregated by Fiscal Quarter', data: JSON.parse(document.getElementById('quarterly-data-json').textContent || '[]') }
+};
+let currentTrendPeriod = 'daily';
+
+const defectData = JSON.parse(document.getElementById('defect-data-json').textContent || '[]');
+
+document.addEventListener('DOMContentLoaded', () => {
+    initCharts();
+    loadAllRecords();
+});
+
+function initCharts() {
+    const ctxTrend = document.getElementById('trendChart').getContext('2d');
+    const initialConfig = allTrendDatasets[currentTrendPeriod];
+    const labels = initialConfig.data.map(d => d.date);
+    const passVals = initialConfig.data.map(d => d.pass);
+    const failVals = initialConfig.data.map(d => d.fail);
+
+    chartTrendInstance = new Chart(ctxTrend, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [
+                { label: 'PASS', data: passVals, backgroundColor: 'rgba(16, 185, 129, 0.75)', borderRadius: 4 },
+                { label: 'FAIL', data: failVals, backgroundColor: 'rgba(239, 68, 68, 0.75)', borderRadius: 4 }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { stacked: true, grid: { color: 'rgba(255,255,255,0.05)' } },
+                y: { stacked: true, grid: { color: 'rgba(255,255,255,0.05)' } }
+            },
+            plugins: {
+                legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } }
+            }
+        }
+    });
+
+    const ctxDefect = document.getElementById('defectChart').getContext('2d');
+    const dLabels = defectData.map(d => d.defect.length > 25 ? d.defect.substring(0, 22) + '...' : d.defect);
+    const dCounts = defectData.map(d => d.count);
+
+    chartDefectInstance = new Chart(ctxDefect, {
+        type: 'doughnut',
+        data: {
+            labels: dLabels,
+            datasets: [{
+                data: dCounts,
+                backgroundColor: [
+                    '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6',
+                    '#06b6d4', '#ec4899', '#f97316', '#14b8a6', '#6366f1'
+                ],
+                borderWidth: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'right', labels: { boxWidth: 10, font: { size: 10 } } }
+            }
+        }
+    });
+}
+
+function switchTrendPeriod(period) {
+    currentTrendPeriod = period;
+    document.querySelectorAll('.trend-toggle-btn').forEach(btn => btn.classList.remove('active'));
+    const activeBtn = document.getElementById(`btn-trend-${period}`);
+    if (activeBtn) activeBtn.classList.add('active');
+
+    const config = allTrendDatasets[period];
+    if (!config || !chartTrendInstance) return;
+
+    document.getElementById('trend-chart-title').innerText = config.title;
+    document.getElementById('trend-chart-sub').innerText = config.sub;
+
+    const labels = config.data.map(d => d.date);
+    const passVals = config.data.map(d => d.pass);
+    const failVals = config.data.map(d => d.fail);
+
+    chartTrendInstance.data.labels = labels;
+    chartTrendInstance.data.datasets[0].data = passVals;
+    chartTrendInstance.data.datasets[1].data = failVals;
+    chartTrendInstance.update();
+}
+
+function loadAllRecords() {
+    fetch('/api/overview/records')
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === 'ok') {
+                allRecords = data.records;
+                applyFilters();
+            } else {
+                document.getElementById('table-body').innerHTML = `<tr><td colspan="17" style="text-align: center; color: #ef4444; padding: 20px;">Error loading data: ${data.message}</td></tr>`;
+            }
+        })
+        .catch(err => {
+            document.getElementById('table-body').innerHTML = `<tr><td colspan="17" style="text-align: center; color: #ef4444; padding: 20px;">Failed to connect to backend: ${err}</td></tr>`;
+        });
+}
+
+function toggleColumnFilterRow() {
+    const row = document.getElementById('column-filter-row');
+    if (row.style.display === 'none') {
+        row.style.display = 'table-row';
+    } else {
+        row.style.display = 'none';
+    }
+}
+
+function setColFilter(col, val) {
+    if (!val || val.trim() === '') {
+        delete columnFilters[col];
+    } else {
+        columnFilters[col] = val.trim().toLowerCase();
+    }
+    applyFilters();
+}
+
+function resetAllFilters() {
+    document.getElementById('search-input').value = '';
+    document.getElementById('filter-status').value = 'ALL';
+    document.getElementById('filter-machine').value = 'ALL';
+    document.getElementById('filter-model').value = 'ALL';
+    document.getElementById('filter-training').value = 'ALL';
+    document.getElementById('filter-date').value = 'ALL';
+
+    for (let k in columnFilters) delete columnFilters[k];
+    document.querySelectorAll('.col-filter-input').forEach(inp => inp.value = '');
+
+    applyFilters();
+}
+
+function applyFilters() {
+    const search = document.getElementById('search-input').value.toLowerCase().trim();
+    const statusVal = document.getElementById('filter-status').value;
+    const machineVal = document.getElementById('filter-machine').value;
+    const modelVal = document.getElementById('filter-model').value;
+    const trainVal = document.getElementById('filter-training').value;
+    const dateVal = document.getElementById('filter-date').value;
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const d7 = new Date(); d7.setDate(d7.getDate() - 7);
+    const d7Str = d7.toISOString().slice(0, 10);
+    const d30 = new Date(); d30.setDate(d30.getDate() - 30);
+    const d30Str = d30.toISOString().slice(0, 10);
+
+    filteredRecords = allRecords.filter(r => {
+        // Global toolbar filters
+        if (statusVal !== 'ALL' && r.status !== statusVal) return false;
+        if (machineVal !== 'ALL' && r.machine !== machineVal) return false;
+        if (modelVal !== 'ALL' && r.model !== modelVal) return false;
+        if (trainVal !== 'ALL' && r.training_status !== trainVal) return false;
+
+        if (dateVal === 'TODAY' && r.date !== todayStr) return false;
+        if (dateVal === 'LAST7' && r.date < d7Str) return false;
+        if (dateVal === 'LAST30' && r.date < d30Str) return false;
+
+        // Quick search filter
+        if (search) {
+            const rowText = `${r.serial_no} ${r.part_no} ${r.model} ${r.machine} ${r.workcell} ${r.bay} ${r.server} ${r.defects} ${r.defect_img} ${r.defect_crd} ${r.defect_barcode} ${r.defect_call} ${r.defect_name} ${r.file} ${r.img_path} ${r.training_status}`.toLowerCase();
+            if (!rowText.includes(search)) return false;
+        }
+
+        // Per-column individual filters
+        for (const [col, filterVal] of Object.entries(columnFilters)) {
+            const cellVal = String(r[col] || '').toLowerCase();
+            if (!cellVal.includes(filterVal)) return false;
+        }
+
+        return true;
+    });
+
+    if (currentSortColumn) {
+        sortDataArray(filteredRecords, currentSortColumn, currentSortDirection);
+    }
+
+    document.getElementById('filtered-count').innerText = filteredRecords.length.toLocaleString();
+    currentPage = 1;
+    renderTable();
+}
+
+// Column Sorting Handler
+function handleSort(col) {
+    if (currentSortColumn === col) {
+        currentSortDirection = currentSortDirection === 'asc' ? 'desc' : 'asc';
+    } else {
+        currentSortColumn = col;
+        currentSortDirection = 'asc';
+    }
+
+    // Update all sort indicators
+    document.querySelectorAll('.sort-indicator').forEach(el => {
+        el.innerText = '⇅';
+        el.classList.remove('active');
+    });
+    const activeIndicator = document.getElementById(`sort-${col}`);
+    if (activeIndicator) {
+        activeIndicator.innerText = currentSortDirection === 'asc' ? '▲' : '▼';
+        activeIndicator.classList.add('active');
+    }
+
+    sortDataArray(filteredRecords, currentSortColumn, currentSortDirection);
+    renderTable();
+}
+
+function sortDataArray(arr, col, dir) {
+    arr.sort((a, b) => {
+        let valA = a[col];
+        let valB = b[col];
+
+        if (typeof valA === 'number' && typeof valB === 'number') {
+            return dir === 'asc' ? valA - valB : valB - valA;
+        }
+        valA = String(valA || '').toLowerCase();
+        valB = String(valB || '').toLowerCase();
+        if (valA < valB) return dir === 'asc' ? -1 : 1;
+        if (valA > valB) return dir === 'asc' ? 1 : -1;
+        return 0;
+    });
+}
+
+function renderTable() {
+    const tbody = document.getElementById('table-body');
+    const totalPages = Math.ceil(filteredRecords.length / pageSize) || 1;
+    if (currentPage > totalPages) currentPage = totalPages;
+
+    const startIdx = (currentPage - 1) * pageSize;
+    const endIdx = Math.min(startIdx + pageSize, filteredRecords.length);
+    const pageRecords = filteredRecords.slice(startIdx, endIdx);
+
+    if (pageRecords.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="20" style="text-align: center; padding: 30px; color: var(--text-muted);">No matching summary records found.</td></tr>`;
+    } else {
+        let html = '';
+        pageRecords.forEach((r, idx) => {
+            const statusClass = r.status === 'PASS' ? 'pass' : 'fail';
+
+            // Workcell, Bay, Server
+            let workcellHtml = '-';
+            if (r.workcell && r.workcell !== '-') {
+                workcellHtml = `<span class="status-badge" style="background: rgba(59, 130, 246, 0.1); color: var(--primary-blue); border: 1px solid rgba(59, 130, 246, 0.25); font-weight: 600;">${r.workcell}</span>`;
+            }
+            const bayHtml = r.bay && r.bay !== '-' ? `<span style="font-weight: 600;">${r.bay}</span>` : '-';
+            const serverHtml = r.server && r.server !== '-' ? `<code style="font-size: 0.73rem;">${r.server}</code>` : '-';
+
+            // 4 Defect Columns: 1-to-1 Horizontal Aligned Defect Stack
+            const items = (r.defect_items && r.defect_items.length > 0) ? r.defect_items : [];
+
+            let imgHtml = '-';
+            let crdHtml = '-';
+            let callHtml = '-';
+            let defectNameHtml = '-';
+
+            if (items.length > 0) {
+                imgHtml = '<div class="defect-cell-stack">' + items.map(it => {
+                    const v = it.img && it.img !== '-' ? it.img : '-';
+                    return `<div class="defect-box-item"><code style="font-size: 0.74rem;">${v}</code></div>`;
+                }).join('') + '</div>';
+
+                crdHtml = '<div class="defect-cell-stack">' + items.map(it => {
+                    const v = it.crd && it.crd !== '-' ? it.crd : '-';
+                    return `<div class="defect-box-item"><span style="font-family: monospace; font-size: 0.74rem; font-weight: 600;">${v}</span></div>`;
+                }).join('') + '</div>';
+
+                callHtml = '<div class="defect-cell-stack">' + items.map(it => {
+                    const c = (it.call || 'unknown').toLowerCase();
+                    let cls = 'unknown';
+                    if (c.includes('true')) cls = 'truecall';
+                    else if (c.includes('false')) cls = 'falsecall';
+                    return `<div class="defect-box-item"><span class="defect-tag ${cls}">${c}</span></div>`;
+                }).join('') + '</div>';
+
+                defectNameHtml = '<div class="defect-cell-stack">' + items.map(it => {
+                    const d = it.defect || '-';
+                    if (d === '-') {
+                        return `<div class="defect-box-item" style="color: var(--text-muted); font-size: 0.74rem; padding-left: 4px;">-</div>`;
+                    }
+                    return `<div class="defect-box-item"><span class="defect-tag defect-name" title="${d}">${d}</span></div>`;
+                }).join('') + '</div>';
+            }
+
+            // Training status badge
+            let trainingBadge = '';
+            if (r.training_status === 'Trained') {
+                trainingBadge = `<span class="status-badge pass" title="Trained on ${r.trained_date}">Trained (${r.trained_date})</span>`;
+            } else {
+                trainingBadge = `<span class="status-badge warn" title="No matching .pt weights found in weights folder">Untrained</span>`;
+            }
+
+            // Network Directory: Centered Copy Icon Button Only!
+            let pathCell = '-';
+            if (r.img_path && r.img_path !== '-') {
+                const safeTooltip = (r.img_path || '').replace(/"/g, '&quot;');
+                pathCell = `
+                    <button class="icon-btn-formal" id="copy-btn-${r.id}" onclick="handleCopyPath(event, this, ${r.id})" title="Copy exact UNC path: ${safeTooltip}" style="font-size: 0.70rem; padding: 2px 6px; min-width: 44px;">
+                        Copy
+                    </button>
+                `;
+            }
+
+            html += `
+                <tr>
+                    <td style="color: var(--text-muted); font-size: 0.75rem;">${startIdx + idx + 1}</td>
+                    <td style="font-weight: 600;">${r.start_dt || '-'}</td>
+                    <td><code>${r.machine}</code></td>
+                    <td>${workcellHtml}</td>
+                    <td>${bayHtml}</td>
+                    <td>${serverHtml}</td>
+                    <td style="font-weight: 600;">${r.part_no}</td>
+                    <td>${r.rev}</td>
+                    <td style="font-family: monospace; font-weight: 700; color: var(--primary-blue);">${r.serial_no}</td>
+                    <td><span class="status-badge ${statusClass}">${r.status}</span></td>
+                    <td style="font-size: 0.76rem;" title="${r.model}"><code>${r.model}</code></td>
+                    <td>${trainingBadge}</td>
+                    <td style="font-size: 0.78rem;">${r.total_cnt} / <span style="color:#f59e0b;">${r.false_cnt}</span> / <span style="color:#ef4444;">${r.true_cnt}</span> / ${r.ocv_cnt}</td>
+                    <td>${r.duration}s</td>
+                    <td>${imgHtml}</td>
+                    <td>${crdHtml}</td>
+                    <td>${callHtml}</td>
+                    <td style="max-width: 220px; white-space: normal;">${defectNameHtml}</td>
+                    <td><span style="font-size: 0.72rem; color: var(--text-muted);">${r.file}</span></td>
+                    <td style="text-align: center;">${pathCell}</td>
+                </tr>
+            `;
+        });
+        tbody.innerHTML = html;
+    }
+
+    // Update Sticky Frozen Table Footer Totals
+    const totalRecs = filteredRecords.length;
+    const passCnt = filteredRecords.filter(r => r.status === 'PASS').length;
+    const failCnt = filteredRecords.filter(r => r.status === 'FAIL').length;
+    const trainedCnt = filteredRecords.filter(r => r.training_status === 'Trained').length;
+    const untrainedCnt = totalRecs - trainedCnt;
+    let totChecks = 0, totFalse = 0, totTrue = 0, sumDur = 0;
+    filteredRecords.forEach(r => {
+        totChecks += (Number(r.total_cnt) || 0);
+        totFalse += (Number(r.false_cnt) || 0);
+        totTrue += (Number(r.true_cnt) || 0);
+        sumDur += (parseFloat(r.duration) || 0);
+    });
+    const avgDur = totalRecs > 0 ? (sumDur / totalRecs).toFixed(1) : '0.0';
+
+    const ftTotal = document.getElementById('overview-filtered-total');
+    if (ftTotal) ftTotal.innerText = totalRecs.toLocaleString();
+
+    const ftPassFail = document.getElementById('overview-pass-fail-total');
+    if (ftPassFail) ftPassFail.innerHTML = `<span style="color:#10b981;">${passCnt}P</span> / <span style="color:#ef4444;">${failCnt}F</span>`;
+
+    const ftTrained = document.getElementById('overview-trained-total');
+    if (ftTrained) ftTrained.innerHTML = `<span style="color:#3b82f6;">${trainedCnt} Tr</span> / <span style="color:#f59e0b;">${untrainedCnt} Untr</span>`;
+
+    const ftChecks = document.getElementById('overview-checks-total');
+    if (ftChecks) ftChecks.innerHTML = `${totChecks.toLocaleString()} <span style="font-size:0.7rem; color:var(--text-muted); font-weight:normal;">(${totFalse}F/${totTrue}T)</span>`;
+
+    const ftDur = document.getElementById('overview-duration-total');
+    if (ftDur) ftDur.innerText = `Avg ${avgDur}s`;
+
+    document.getElementById('page-info').innerText = `Page ${currentPage} of ${totalPages}`;
+    document.getElementById('page-number-display').innerText = currentPage;
+    document.getElementById('btn-prev').disabled = currentPage <= 1;
+    document.getElementById('btn-first').disabled = currentPage <= 1;
+    document.getElementById('btn-next').disabled = currentPage >= totalPages;
+    document.getElementById('btn-last').disabled = currentPage >= totalPages;
+}
+
+function prevPage() {
+    if (currentPage > 1) {
+        currentPage--;
+        renderTable();
+    }
+}
+
+function nextPage() {
+    const totalPages = Math.ceil(filteredRecords.length / pageSize) || 1;
+    if (currentPage < totalPages) {
+        currentPage++;
+        renderTable();
+    }
+}
+
+function goToPage(p) {
+    currentPage = p;
+    renderTable();
+}
+
+function goToLastPage() {
+    const totalPages = Math.ceil(filteredRecords.length / pageSize) || 1;
+    currentPage = totalPages;
+    renderTable();
+}
+
+function changePageSize() {
+    pageSize = parseInt(document.getElementById('rows-per-page').value, 10);
+    currentPage = 1;
+    renderTable();
+}
+
+function refreshData() {
+    const spinner = document.getElementById('refresh-spinner');
+    spinner.style.display = 'inline-block';
+    fetch('/api/overview/refresh', { method: 'POST' })
+        .then(res => res.json())
+        .then(data => {
+            spinner.style.display = 'none';
+            if (data.status === 'ok') {
+                document.getElementById('last-updated-text').innerText = data.last_updated;
+                loadAllRecords();
+            }
+        })
+        .catch(err => {
+            spinner.style.display = 'none';
+            alert('Refresh failed: ' + err);
+        });
+}
+
+function getRecordPathById(id) {
+    const rec = allRecords.find(item => item.id === id);
+    return rec ? rec.img_path : '';
+}
+
+function handleCopyPath(e, btn, id) {
+    if (e) e.stopPropagation();
+    const path = getRecordPathById(id);
+    if (!path || path === '-') {
+        showFormalToast('No network directory path recorded for this item.', 'error');
+        return;
+    }
+
+    // Try modern clipboard API, fallback to textarea copy
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(path).then(() => {
+            reflectCopySuccess(btn, path);
+        }).catch(() => {
+            fallbackCopyText(path, btn);
+        });
+    } else {
+        fallbackCopyText(path, btn);
+    }
+}
+
+function fallbackCopyText(text, btn) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    try {
+        const successful = document.execCommand('copy');
+        if (successful) {
+            reflectCopySuccess(btn, text);
+        } else {
+            prompt('Copy UNC Path:', text);
+        }
+    } catch (err) {
+        prompt('Copy UNC Path:', text);
+    }
+    document.body.removeChild(ta);
+}
+
+function reflectCopySuccess(btn, path) {
+    if (btn) {
+        const originalText = btn.textContent;
+        btn.classList.add('copied');
+        btn.textContent = 'Copied';
+        setTimeout(() => {
+            btn.classList.remove('copied');
+            btn.textContent = originalText;
+        }, 2000);
+    }
+    showFormalToast('Copied UNC Path: ' + path, 'success');
+}
+
+function handleOpenDir(e, id) {
+    if (e) e.stopPropagation();
+    const path = getRecordPathById(id);
+    if (!path || path === '-') {
+        showFormalToast('No network directory path available for this item.', 'error');
+        return;
+    }
+
+    showFormalToast('Opening directory in File Explorer...', 'info');
+
+    fetch('/api/open_folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: path })
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.success) {
+            showFormalToast('Opened in File Explorer: ' + data.path, 'success');
+        } else {
+            fallbackCopyText(path, null);
+            showFormalToast('Path copied to clipboard (Paste in Explorer): ' + path, 'info');
+        }
+    })
+    .catch(() => {
+        fallbackCopyText(path, null);
+        showFormalToast('Path copied to clipboard (Paste in Explorer): ' + path, 'info');
+    });
+}
+
+function exportTableToCSV() {
+    if (filteredRecords.length === 0) {
+        alert("No records to export.");
+        return;
+    }
+    const headers = ["Index", "DateTime", "Machine", "Workcell", "Bay", "Server", "PartNumber", "Rev", "SerialNumber", "Status", "Model", "TrainingStatus", "DateTrained", "TotalChecks", "FalseCalls", "TrueCalls", "OCVFails", "DurationSec", "ImageName", "CRD", "Call", "Defect", "SourceFile", "NetworkDirectory"];
+    const rows = filteredRecords.map((r, i) => [
+        i + 1,
+        `"${r.start_dt}"`,
+        `"${r.machine}"`,
+        `"${r.workcell || '-'}"`,
+        `"${r.bay || '-'}"`,
+        `"${r.server || '-'}"`,
+        `"${r.part_no}"`,
+        `"${r.rev}"`,
+        `"${r.serial_no}"`,
+        `"${r.status}"`,
+        `"${r.model}"`,
+        `"${r.training_status}"`,
+        `"${r.trained_date}"`,
+        r.total_cnt,
+        r.false_cnt,
+        r.true_cnt,
+        r.ocv_cnt,
+        r.duration,
+        `"${(r.defect_img || '').replace(/"/g, '""')}"`,
+        `"${(r.defect_crd || r.defect_barcode || '').replace(/"/g, '""')}"`,
+        `"${(r.defect_call || '').replace(/"/g, '""')}"`,
+        `"${(r.defect_name || '').replace(/"/g, '""')}"`,
+        `"${r.file}"`,
+        `"${(r.img_path || '').replace(/"/g, '""')}"`
+    ]);
+
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows.map(e => e.join(','))].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `YOLO_Overview_Export_${new Date().toISOString().slice(0,10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+</script>
+{% endblock %}

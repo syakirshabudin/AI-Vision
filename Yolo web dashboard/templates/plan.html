@@ -1,0 +1,573 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="page-header-banner">
+    <div class="page-header-title">
+        <h1>Build Plan</h1>
+        <p>Real-time manufacturing orders, job batches, quantities, and scheduled build dates from Microsoft SQL Server (<code>dbo.EDashboard_Buildplan_All</code>).</p>
+    </div>
+    <div class="filter-group-single-line" style="flex: 0 0 auto;">
+        <span style="font-size: 0.78rem; color: var(--text-muted); margin-right: 4px;">Last Synced: <strong id="plan-sync-text" style="color: var(--text-primary);">{{ stats.last_updated|default('Just now') }}</strong></span>
+        <button onclick="refreshPlanData()" id="btn-refresh-plan" class="btn-action btn-action-outline">
+            <span id="plan-spinner" style="display:none;">Loading... </span>
+            <span>Refresh</span>
+        </button>
+        <button onclick="exportPlanCSV()" class="btn-action btn-action-primary">
+            <span>Export CSV</span>
+        </button>
+    </div>
+</div>
+
+<!-- Plan KPI Cards -->
+<div class="kpi-grid">
+    <div class="kpi-card">
+        <span class="kpi-label">Total Work Orders</span>
+        <div class="kpi-value" id="kpi-orders">{{ "{:,}".format(stats.total_orders) }}</div>
+        <span class="kpi-subtext">Active orders tracked</span>
+    </div>
+    <div class="kpi-card">
+        <span class="kpi-label">Scheduled Quantity</span>
+        <div class="kpi-value" style="color: var(--primary-blue);" id="kpi-total-qty">{{ "{:,}".format(stats.total_quantity) }}</div>
+        <span class="kpi-subtext">Total build demand units</span>
+    </div>
+    <div class="kpi-card kpi-success">
+        <span class="kpi-label">Units Completed</span>
+        <div class="kpi-value" style="color: #10b981;" id="kpi-completed">{{ "{:,}".format(stats.total_completed) }}</div>
+        <span class="kpi-subtext">{{ stats.completion_rate }}% build completion rate</span>
+    </div>
+    <div class="kpi-card kpi-warning">
+        <span class="kpi-label">WIP Units</span>
+        <div class="kpi-value" style="color: #f59e0b;" id="kpi-wip">{{ "{:,}".format(stats.total_wip) }}</div>
+        <span class="kpi-subtext">In-progress production line units</span>
+    </div>
+    <div class="kpi-card kpi-purple">
+        <span class="kpi-label">Completion Yield</span>
+        <div class="kpi-value" style="color: #8b5cf6;" id="kpi-pct">{{ stats.completion_rate }}%</div>
+        <span class="kpi-subtext">Delivered vs Target ratio</span>
+    </div>
+</div>
+
+<!-- Visual Analytics Graphs for Plan Page -->
+<div class="charts-grid-3">
+    <div class="chart-card">
+        <div class="chart-card-header">
+            <h3 class="chart-card-title">Order Status Distribution</h3>
+            <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600;">Work Order Ratio</span>
+        </div>
+        <div class="chart-container">
+            <canvas id="planStatusChart"></canvas>
+        </div>
+    </div>
+    <div class="chart-card">
+        <div class="chart-card-header">
+            <h3 class="chart-card-title">Quantity by Plant</h3>
+            <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600;">Scheduled vs Completed</span>
+        </div>
+        <div class="chart-container">
+            <canvas id="planPlantChart"></canvas>
+        </div>
+    </div>
+    <div class="chart-card">
+        <div class="chart-card-header">
+            <h3 class="chart-card-title">Top Customer Demand</h3>
+            <span style="font-size: 0.72rem; color: var(--text-muted); font-weight: 600;">Scheduled Units</span>
+        </div>
+        <div class="chart-container">
+            <canvas id="planCustomerChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<!-- Custom Table Card with Single-Line Filters & Column Sorting -->
+<div class="custom-table-card">
+    <div class="table-toolbar">
+        <!-- 1-Line Filters Toolbar -->
+        <div class="filter-group-single-line">
+            <input type="text" id="plan-search" class="filter-input-compact" placeholder="Search..." oninput="applyPlanFilters()" style="width: 180px;">
+
+            <select id="plan-filter-plant" class="filter-select-compact" onchange="applyPlanFilters()">
+                <option value="ALL">All Plants</option>
+                {% for p in filters.plants %}
+                <option value="{{ p }}">{{ p }}</option>
+                {% endfor %}
+            </select>
+
+            <select id="plan-filter-customer" class="filter-select-compact" onchange="applyPlanFilters()">
+                <option value="ALL">All Customers</option>
+                {% for c in filters.customers %}
+                <option value="{{ c }}">{{ c }}</option>
+                {% endfor %}
+            </select>
+
+            <select id="plan-filter-status" class="filter-select-compact" onchange="applyPlanFilters()">
+                <option value="ALL">All Statuses</option>
+                {% for s in filters.statuses %}
+                <option value="{{ s }}">{{ s }}</option>
+                {% endfor %}
+            </select>
+
+            <select id="plan-filter-bay" class="filter-select-compact" onchange="applyPlanFilters()">
+                <option value="ALL">All Bays</option>
+                {% for b in filters.bays %}
+                <option value="{{ b }}">{{ b }}</option>
+                {% endfor %}
+            </select>
+
+            <button onclick="togglePlanColumnFilterRow()" class="btn-action btn-action-outline" style="padding: 5px 10px; font-size: 0.74rem;" title="Show or hide filter inputs for each column">
+                <span>Column Filters</span>
+            </button>
+
+            <button onclick="resetPlanFilters()" class="btn-action btn-action-outline" style="padding: 5px 10px; font-size: 0.74rem;" title="Clear all filters">
+                <span>Clear</span>
+            </button>
+        </div>
+
+        <div style="font-size: 0.8rem; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0;">
+            Showing <strong id="plan-filtered-count" style="color: var(--text-primary);">0</strong> of <strong style="color: var(--text-primary);">{{ stats.total_orders }}</strong> orders
+        </div>
+    </div>
+
+    <!-- Responsive Table with Sortable Columns & Column Filter Inputs -->
+    <div class="table-responsive">
+        <table class="custom-table" id="plan-table">
+            <thead>
+                <tr>
+                    <th style="width: 35px;">#</th>
+                    <th class="sortable-th" onclick="handlePlanSort('order_id')"><div class="th-content"><span>Order ID</span><span class="sort-indicator" id="sort-order_id">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('plant')"><div class="th-content"><span>Plant</span><span class="sort-indicator" id="sort-plant">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('customer')"><div class="th-content"><span>Customer</span><span class="sort-indicator" id="sort-customer">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('bay')"><div class="th-content"><span>Bay</span><span class="sort-indicator" id="sort-bay">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('status')"><div class="th-content"><span>Status</span><span class="sort-indicator" id="sort-status">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('sub_status')"><div class="th-content"><span>Sub Status</span><span class="sort-indicator" id="sort-sub_status">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('job_no')"><div class="th-content"><span>Job Number</span><span class="sort-indicator" id="sort-job_no">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('batch_no')"><div class="th-content"><span>Batch Number</span><span class="sort-indicator" id="sort-batch_no">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('quantity')"><div class="th-content"><span>Quantity</span><span class="sort-indicator" id="sort-quantity">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('completed')"><div class="th-content"><span>Completed</span><span class="sort-indicator" id="sort-completed">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('wip')"><div class="th-content"><span>WIP</span><span class="sort-indicator" id="sort-wip">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('start_dt')"><div class="th-content"><span>Projected Start</span><span class="sort-indicator" id="sort-start_dt">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('end_dt')"><div class="th-content"><span>Projected End</span><span class="sort-indicator" id="sort-end_dt">⇅</span></div></th>
+                    <th class="sortable-th" onclick="handlePlanSort('smt_assy')"><div class="th-content"><span>SMT Assembly</span><span class="sort-indicator" id="sort-smt_assy">⇅</span></div></th>
+                </tr>
+                <!-- Per-Column Filter Input Row -->
+                <tr class="column-filter-row" id="plan-col-filter-row" style="display: table-row;">
+                    <th></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Order..." oninput="setPlanColFilter('order_id', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Plant..." oninput="setPlanColFilter('plant', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Customer..." oninput="setPlanColFilter('customer', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Bay..." oninput="setPlanColFilter('bay', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Status..." oninput="setPlanColFilter('status', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Sub status..." oninput="setPlanColFilter('sub_status', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Job..." oninput="setPlanColFilter('job_no', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Batch..." oninput="setPlanColFilter('batch_no', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Qty..." oninput="setPlanColFilter('quantity', this.value)" style="width: 50px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Done..." oninput="setPlanColFilter('completed', this.value)" style="width: 50px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="WIP..." oninput="setPlanColFilter('wip', this.value)" style="width: 50px;"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Start..." oninput="setPlanColFilter('start_dt', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="End..." oninput="setPlanColFilter('end_dt', this.value)"></th>
+                    <th><input type="text" class="col-filter-input" placeholder="Assy..." oninput="setPlanColFilter('smt_assy', this.value)"></th>
+                </tr>
+            </thead>
+            <tbody id="plan-table-body">
+                <tr>
+                    <td colspan="15" style="text-align: center; padding: 30px; color: var(--text-muted);">
+                        Loading manufacturing build plan data...
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <!-- Table Pagination -->
+    <div class="pagination-bar">
+        <div style="display: flex; align-items: center; gap: 8px;">
+            <span>Rows per page:</span>
+            <select id="plan-rows-per-page" class="filter-select-compact" onchange="changePlanPageSize()" style="padding: 3px 8px; font-size: 0.76rem;">
+                <option value="25">25</option>
+                <option value="50" selected>50</option>
+                <option value="100">100</option>
+                <option value="250">250</option>
+            </select>
+            <span id="plan-page-info" style="margin-left: 10px;">Page 1 of 1</span>
+        </div>
+
+        <div class="pagination-btns">
+            <button class="btn-page" id="btn-plan-first" onclick="goToPlanPage(1)" title="First Page">&laquo;</button>
+            <button class="btn-page" id="btn-plan-prev" onclick="prevPlanPage()" title="Previous Page">&lsaquo; Prev</button>
+            <span id="plan-page-display" style="padding: 5px 12px; font-weight: 700; color: var(--primary-blue);">1</span>
+            <button class="btn-page" id="btn-plan-next" onclick="nextPlanPage()" title="Next Page">Next &rsaquo;</button>
+            <button class="btn-page" id="btn-plan-last" onclick="goToPlanLastPage()" title="Last Page">&raquo;</button>
+        </div>
+    </div>
+</div>
+
+<!-- Embedded JSON Data for Plan Charts -->
+<script id="plan-charts-json" type="application/json">{{ charts|tojson|safe }}</script>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let allPlanRecords = [];
+let filteredPlanRecords = [];
+let currentPlanPage = 1;
+let planPageSize = 50;
+let currentPlanSortColumn = null;
+let currentPlanSortDirection = 'asc';
+const planColFilters = {};
+
+// Parse Chart Data from JSON script block
+const planChartsData = JSON.parse(document.getElementById('plan-charts-json').textContent || '{}');
+
+document.addEventListener('DOMContentLoaded', () => {
+    initPlanCharts();
+    loadPlanRecords();
+});
+
+function initPlanCharts() {
+    // 1. Status Chart
+    const statusData = planChartsData.status_distribution || [];
+    const ctxStatus = document.getElementById('planStatusChart').getContext('2d');
+    new Chart(ctxStatus, {
+        type: 'doughnut',
+        data: {
+            labels: statusData.map(d => d.status),
+            datasets: [{
+                data: statusData.map(d => d.count),
+                backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#0ea5e9', '#8b5cf6', '#ec4899', '#64748b'],
+                borderWidth: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: { position: 'right', labels: { boxWidth: 10, font: { size: 10 } } }
+            }
+        }
+    });
+
+    // 2. Plant Chart
+    const plantData = planChartsData.plant_breakdown || [];
+    const ctxPlant = document.getElementById('planPlantChart').getContext('2d');
+    new Chart(ctxPlant, {
+        type: 'bar',
+        data: {
+            labels: plantData.map(d => d.plant),
+            datasets: [
+                {
+                    label: 'Scheduled Qty',
+                    data: plantData.map(d => d.qty),
+                    backgroundColor: 'rgba(59, 130, 246, 0.75)',
+                    borderRadius: 4
+                },
+                {
+                    label: 'Completed Qty',
+                    data: plantData.map(d => d.completed),
+                    backgroundColor: 'rgba(16, 185, 129, 0.75)',
+                    borderRadius: 4
+                }
+            ]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { grid: { color: 'rgba(255,255,255,0.05)' } },
+                y: { grid: { color: 'rgba(255,255,255,0.05)' } }
+            },
+            plugins: {
+                legend: { position: 'top', labels: { boxWidth: 10, font: { size: 10 } } }
+            }
+        }
+    });
+
+    // 3. Top Customer Demand Chart
+    const custData = planChartsData.top_customers || [];
+    const ctxCust = document.getElementById('planCustomerChart').getContext('2d');
+    new Chart(ctxCust, {
+        type: 'bar',
+        data: {
+            labels: custData.map(d => d.customer.length > 15 ? d.customer.substring(0, 13) + '...' : d.customer),
+            datasets: [{
+                label: 'Demanded Units',
+                data: custData.map(d => d.qty),
+                backgroundColor: 'rgba(139, 92, 246, 0.75)',
+                borderRadius: 4
+            }]
+        },
+        options: {
+            indexAxis: 'y',
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: {
+                x: { grid: { color: 'rgba(255,255,255,0.05)' } },
+                y: { grid: { color: 'rgba(255,255,255,0.05)' } }
+            },
+            plugins: {
+                legend: { display: false }
+            }
+        }
+    });
+}
+
+function loadPlanRecords() {
+    fetch('/api/plan/records')
+        .then(res => res.json())
+        .then(data => {
+            if (data.status === 'ok') {
+                allPlanRecords = data.records;
+                applyPlanFilters();
+            } else {
+                document.getElementById('plan-table-body').innerHTML = `<tr><td colspan="15" style="text-align: center; color: #ef4444; padding: 20px;">SQL Query Notice: ${data.message}</td></tr>`;
+            }
+        })
+        .catch(err => {
+            document.getElementById('plan-table-body').innerHTML = `<tr><td colspan="15" style="text-align: center; color: #ef4444; padding: 20px;">Failed to fetch SQL plan: ${err}</td></tr>`;
+        });
+}
+
+function togglePlanColumnFilterRow() {
+    const row = document.getElementById('plan-col-filter-row');
+    if (row.style.display === 'none') {
+        row.style.display = 'table-row';
+    } else {
+        row.style.display = 'none';
+    }
+}
+
+function setPlanColFilter(col, val) {
+    if (!val || val.trim() === '') {
+        delete planColFilters[col];
+    } else {
+        planColFilters[col] = val.trim().toLowerCase();
+    }
+    applyPlanFilters();
+}
+
+function resetPlanFilters() {
+    document.getElementById('plan-search').value = '';
+    document.getElementById('plan-filter-plant').value = 'ALL';
+    document.getElementById('plan-filter-customer').value = 'ALL';
+    document.getElementById('plan-filter-status').value = 'ALL';
+    document.getElementById('plan-filter-bay').value = 'ALL';
+
+    for (let k in planColFilters) delete planColFilters[k];
+    document.querySelectorAll('#plan-col-filter-row .col-filter-input').forEach(inp => inp.value = '');
+
+    applyPlanFilters();
+}
+
+function applyPlanFilters() {
+    const search = document.getElementById('plan-search').value.toLowerCase().trim();
+    const plantVal = document.getElementById('plan-filter-plant').value;
+    const customerVal = document.getElementById('plan-filter-customer').value;
+    const statusVal = document.getElementById('plan-filter-status').value;
+    const bayVal = document.getElementById('plan-filter-bay').value;
+
+    filteredPlanRecords = allPlanRecords.filter(r => {
+        // Global toolbar filters
+        if (plantVal !== 'ALL' && r.plant !== plantVal) return false;
+        if (customerVal !== 'ALL' && r.customer !== customerVal) return false;
+        if (statusVal !== 'ALL' && r.status !== statusVal) return false;
+        if (bayVal !== 'ALL' && r.bay !== bayVal) return false;
+
+        // Quick search
+        if (search) {
+            const rowText = `${r.order_id} ${r.job_no} ${r.batch_no} ${r.smt_assy} ${r.customer} ${r.bay}`.toLowerCase();
+            if (!rowText.includes(search)) return false;
+        }
+
+        // Per-column individual filters
+        for (const [col, filterVal] of Object.entries(planColFilters)) {
+            const cellVal = String(r[col] || '').toLowerCase();
+            if (!cellVal.includes(filterVal)) return false;
+        }
+
+        return true;
+    });
+
+    if (currentPlanSortColumn) {
+        sortPlanDataArray(filteredPlanRecords, currentPlanSortColumn, currentPlanSortDirection);
+    }
+
+    document.getElementById('plan-filtered-count').innerText = filteredPlanRecords.length.toLocaleString();
+    currentPlanPage = 1;
+    renderPlanTable();
+}
+
+// Column Sorting Handler
+function handlePlanSort(col) {
+    if (currentPlanSortColumn === col) {
+        currentPlanSortDirection = currentPlanSortDirection === 'asc' ? 'desc' : 'asc';
+    } else {
+        currentPlanSortColumn = col;
+        currentPlanSortDirection = 'asc';
+    }
+
+    document.querySelectorAll('#plan-table .sort-indicator').forEach(el => {
+        el.innerText = '⇅';
+        el.classList.remove('active');
+    });
+    const activeIndicator = document.getElementById(`sort-${col}`);
+    if (activeIndicator) {
+        activeIndicator.innerText = currentPlanSortDirection === 'asc' ? '▲' : '▼';
+        activeIndicator.classList.add('active');
+    }
+
+    sortPlanDataArray(filteredPlanRecords, currentPlanSortColumn, currentPlanSortDirection);
+    renderPlanTable();
+}
+
+function sortPlanDataArray(arr, col, dir) {
+    arr.sort((a, b) => {
+        let valA = a[col];
+        let valB = b[col];
+
+        if (typeof valA === 'number' && typeof valB === 'number') {
+            return dir === 'asc' ? valA - valB : valB - valA;
+        }
+        valA = String(valA || '').toLowerCase();
+        valB = String(valB || '').toLowerCase();
+        if (valA < valB) return dir === 'asc' ? -1 : 1;
+        if (valA > valB) return dir === 'asc' ? 1 : -1;
+        return 0;
+    });
+}
+
+function renderPlanTable() {
+    const tbody = document.getElementById('plan-table-body');
+    const totalPages = Math.ceil(filteredPlanRecords.length / planPageSize) || 1;
+    if (currentPlanPage > totalPages) currentPlanPage = totalPages;
+
+    const startIdx = (currentPlanPage - 1) * planPageSize;
+    const endIdx = Math.min(startIdx + planPageSize, filteredPlanRecords.length);
+    const pageRecords = filteredPlanRecords.slice(startIdx, endIdx);
+
+    if (pageRecords.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="15" style="text-align: center; padding: 30px; color: var(--text-muted);">No matching build plan orders found.</td></tr>`;
+    } else {
+        let html = '';
+        pageRecords.forEach((r, idx) => {
+            let statusCls = 'prd';
+            const sUp = (r.status || '').toUpperCase();
+            if (sUp.includes('DONE')) statusCls = 'done';
+            else if (sUp.includes('PRD')) statusCls = 'prd';
+            else if (sUp.includes('RTS') || sUp.includes('WAIT')) statusCls = 'rts';
+            else if (sUp.includes('NEW')) statusCls = 'new';
+            else statusCls = 'warn';
+
+            html += `
+                <tr>
+                    <td style="color: var(--text-muted); font-size: 0.75rem;">${startIdx + idx + 1}</td>
+                    <td style="font-family: monospace; font-weight: 700; color: var(--primary-blue);">${r.order_id}</td>
+                    <td><span style="font-weight: 600;">${r.plant}</span></td>
+                    <td style="font-weight: 600;">${r.customer}</td>
+                    <td><code>${r.bay}</code></td>
+                    <td><span class="status-badge ${statusCls}">${r.status}</span></td>
+                    <td style="font-size: 0.76rem; color: var(--text-secondary);">${r.sub_status}</td>
+                    <td style="font-weight: 600;">${r.job_no}</td>
+                    <td style="font-family: monospace; font-size: 0.78rem;">${r.batch_no}</td>
+                    <td style="font-weight: 700;">${r.quantity.toLocaleString()}</td>
+                    <td style="color: #10b981; font-weight: 700;">${r.completed.toLocaleString()}</td>
+                    <td style="color: #f59e0b; font-weight: 600;">${r.wip.toLocaleString()}</td>
+                    <td style="font-size: 0.76rem;">${r.start_dt}</td>
+                    <td style="font-size: 0.76rem;">${r.end_dt}</td>
+                    <td style="font-size: 0.76rem;" title="${r.final_assy}"><code>${r.smt_assy}</code></td>
+                </tr>
+            `;
+        });
+        tbody.innerHTML = html;
+    }
+
+    document.getElementById('plan-page-info').innerText = `Page ${currentPlanPage} of ${totalPages}`;
+    document.getElementById('plan-page-display').innerText = currentPlanPage;
+    document.getElementById('btn-plan-prev').disabled = currentPlanPage <= 1;
+    document.getElementById('btn-plan-first').disabled = currentPlanPage <= 1;
+    document.getElementById('btn-plan-next').disabled = currentPlanPage >= totalPages;
+    document.getElementById('btn-plan-last').disabled = currentPlanPage >= totalPages;
+}
+
+function prevPlanPage() {
+    if (currentPlanPage > 1) {
+        currentPlanPage--;
+        renderPlanTable();
+    }
+}
+
+function nextPlanPage() {
+    const totalPages = Math.ceil(filteredPlanRecords.length / planPageSize) || 1;
+    if (currentPlanPage < totalPages) {
+        currentPlanPage++;
+        renderPlanTable();
+    }
+}
+
+function goToPlanPage(p) {
+    currentPlanPage = p;
+    renderPlanTable();
+}
+
+function goToPlanLastPage() {
+    const totalPages = Math.ceil(filteredPlanRecords.length / planPageSize) || 1;
+    currentPlanPage = totalPages;
+    renderPlanTable();
+}
+
+function changePlanPageSize() {
+    planPageSize = parseInt(document.getElementById('plan-rows-per-page').value, 10);
+    currentPlanPage = 1;
+    renderPlanTable();
+}
+
+function refreshPlanData() {
+    const spinner = document.getElementById('plan-spinner');
+    spinner.style.display = 'inline-block';
+    fetch('/api/plan/refresh', { method: 'POST' })
+        .then(res => res.json())
+        .then(data => {
+            spinner.style.display = 'none';
+            if (data.status === 'ok') {
+                document.getElementById('plan-sync-text').innerText = data.last_updated;
+                loadPlanRecords();
+            }
+        })
+        .catch(err => {
+            spinner.style.display = 'none';
+            alert('SQL refresh failed: ' + err);
+        });
+}
+
+function exportPlanCSV() {
+    if (filteredPlanRecords.length === 0) {
+        alert("No build plan records to export.");
+        return;
+    }
+    const headers = ["Index", "OrderID", "Plant", "Customer", "Bay", "Status", "SubStatus", "JobNumber", "BatchNumber", "Quantity", "Completed", "WIP", "ProjectedStart", "ProjectedEnd", "SMTAssembly"];
+    const rows = filteredPlanRecords.map((r, i) => [
+        i + 1,
+        `"${r.order_id}"`,
+        `"${r.plant}"`,
+        `"${r.customer}"`,
+        `"${r.bay}"`,
+        `"${r.status}"`,
+        `"${r.sub_status}"`,
+        `"${r.job_no}"`,
+        `"${r.batch_no}"`,
+        r.quantity,
+        r.completed,
+        r.wip,
+        `"${r.start_dt}"`,
+        `"${r.end_dt}"`,
+        `"${r.smt_assy}"`
+    ]);
+
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(','), ...rows.map(e => e.join(','))].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `YOLO_BuildPlan_Export_${new Date().toISOString().slice(0,10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+}
+</script>
+{% endblock %}

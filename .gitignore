@@ -57,7 +57,7 @@ finetune_runs/
 training_data/
 
 # Local cache contents (preserve folder structure via .gitkeep)
-cache/*
+cache/**/*
 !cache/**/
 !cache/**/.gitkeep
 
@@ -100,3 +100,28 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 .DS_Store
+
+# Local environment secrets
+.env
+.env.*
+!.env.example
+
+# Runtime caches, pickles, databases & subproject data outputs
+*.pkl
+*.db
+*.sqlite
+*.sqlite3
+AOI_DryRun_Validator/cache/
+AOI_DryRun_Validator/dry_run_outputs/
+AOI_DryRun_Validator/uploads/
+finetune_temp_data/
+YOLO_Image_Labelling_Automation_v2/data/
+YOLO_Image_Labelling_Automation_v2/logs/
+YOLO_Image_Labelling_Automation_v2/output_dataset/
+
+# Generated reports, spreadsheets & local machine/test files
+*.xlsx
+*.xls
+*.csv
+machines.txt
+test/
